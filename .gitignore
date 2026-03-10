@@ -2,6 +2,7 @@
 .claude/claude-code-messages.md
 .claude/settings.local.json
 .claude/skills/lesson-smith*
+.claude/skills/write-agent-skill
 .idea
 tmp
 
