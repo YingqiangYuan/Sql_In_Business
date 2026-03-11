@@ -11,3 +11,16 @@
 - `mise run venv-create` - Create Python virtual environment
 - `mise run venv-remove` - Remove virtual environment
 - `mise run inst` - Install Python dependencies
+
+## SQL Learning Skills (Five-Step Method)
+
+Interactive AI tutors for learning SQL through business scenarios:
+
+| Skill | Step | Purpose | Output |
+|-------|------|---------|--------|
+| `sql-lab` | Foundation | Understand lab directory structure and workflow | (internal use) |
+| `sql-learn-industry` | Step 1 | Learn industry background through interactive Q&A | `lab/business-context.md` |
+| `sql-explore-schema` | Step 2 | Explore database schema with AI-run queries | `lab/schema-notes.md` |
+| `sql-business-problems` | Step 3 | Understand business problems and SQL query logic | `lab/business-problems.md` |
+
+**Usage:** Type `end` during any session to generate the output document.
