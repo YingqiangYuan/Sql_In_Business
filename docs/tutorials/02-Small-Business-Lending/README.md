@@ -64,6 +64,70 @@ These files are auto-generated when you use AI skill commands during learning. M
 
 ---
 
+## A Quick Aside: Why This Workflow Instead of a Database GUI?
+
+Before we set up the environment, let me explain why we built things this way—because if you've worked with databases before, our setup might look a little odd at first.
+
+### The Traditional Way: Use a Database GUI
+
+Most people who write SQL day-to-day use a desktop database tool. Open the app, connect to a database, get a tree view of tables on the side, type SQL in one pane, hit run, see results in another pane.
+
+A popular free option is **[DBeaver](https://dbeaver.io/download/)**—it works with just about every database out there. If you've never used one, download it and poke around for ten minutes; it's worth knowing what the "normal" workflow looks like.
+
+(And if you're wondering what database we actually use here: it's [SQLite](https://www.sqlite.org/index.html)—a tiny, file-based database that's perfect for learning. I won't go deep on it here; spend two minutes on the link if you're curious.)
+
+With DBeaver and SQLite, the workflow is simple:
+
+1. Open DBeaver → New Connection → SQLite, point it at `lab/*.sqlite`
+2. Browse the schema on the left
+3. Write SQL in the editor, hit run, results show up below
+
+This works. For solo exploration, it's perfectly fine.
+
+### The Problem: Your AI Has No Idea What You're Doing
+
+Here's the catch. We're in the AI era now. The most powerful thing on your desk isn't the database tool—it's the AI sitting next to you.
+
+When you write SQL inside DBeaver, your AI assistant is completely disconnected from your work:
+
+- It can't see the SQL you're writing
+- It can't run your SQL
+- It can't see the results
+- It can't even tell what's in the database
+
+So when you get stuck, the best you can do is copy SQL into a chat window, paste the error or result back, then carry the fix over manually. That's friction. And friction adds up fast when you're learning.
+
+### Our Approach: A Tiny Scaffold That AI Can See
+
+So we built a small scaffold that mimics the GUI workflow, but in a way AI can fully participate in:
+
+- `lab/query.sql` is your editor pane—where you write SQL
+- `lab/run_sql.py` is your "Run" button—execute it from the terminal
+- `lab/result.md` and `lab/result.txt` are your results pane—formatted output
+
+Same workflow as DBeaver: edit → run → see results. Except now everything is plain text files inside the project. Which means:
+
+- AI can read `query.sql` to see what you're trying
+- AI can run `run_sql.py` itself to test changes
+- AI can read `result.md` to see what came back
+- AI can directly edit your SQL when you say "fix this for me"
+
+The payoff: AI goes from a chat partner to an actual collaborator—one that can see your work, try things itself, and hand you back working code.
+
+### "But Some Database Tools Have Built-In AI…"
+
+True—some database GUIs now advertise AI features. Two problems with that:
+
+**One:** Database vendors aren't AI companies. The AI baked into a database tool is usually a generic, second-tier model wrapped around a chat box. The frontier models you use in Claude Code (or similar tools) are in a different league entirely.
+
+**Two:** Their AI is locked inside the database. It only sees your tables. It can't search the web, can't read external documentation, can't reference notes you've taken, can't pull in industry context. Real analysis often needs more than just the schema—and a sandboxed AI can't go get it for you.
+
+The philosophy here is: **keep everything in your own hands.** A plain `.sql` file, a small Python script, a markdown results file. Slightly more setup than clicking buttons in a GUI, sure—but dramatically more flexible, and a much better fit for how you'll actually work with AI going forward.
+
+Alright, that's the *why*. Now let's get the environment running.
+
+---
+
 ## Second: Get Your Environment Running
 
 Before you start exploring data, you need to set up your environment.
@@ -240,6 +304,8 @@ Or you can modify `query.sql` yourself, try different approaches, and see how re
 
 ## A Complete Learning Flow Example
 
+> **Heads up before you read this:** what follows is **one** possible flow, not **the** flow. Read it for the rhythm, not as a checklist. There's an important note on flexibility right after the example—make sure to read it.
+
 Let me walk you through a complete learning session with a concrete example.
 
 Imagine you just switched to this branch and are encountering small business lending for the first time.
@@ -306,6 +372,39 @@ When you hit something you don't understand, ask AI directly (no need for a skil
 
 Thirty minutes of tinkering like this will give you deeper understanding than just reading documentation.
 
+### Important: Don't Follow This Script Rigidly
+
+The walkthrough above is just an illustration. It is **not** a curriculum you have to complete in order.
+
+Here's what I'm afraid will happen: a student reads that example, then assumes the "right" way to learn is to type `/sql-learn-industry`, sit through one long session, type `end`, then type `/sql-explore-schema`, sit through another long session, type `end`… like they're working through a checklist. Then the next student copies the same rhythm. Pretty soon everyone thinks SQL learning means "running commands in order."
+
+That is **not** how to use these commands.
+
+**Think of each command as summoning a tutor with a specific focus, not as starting a course.**
+
+- `/sql-learn-industry` summons an AI focused on industry context
+- `/sql-explore-schema` summons one focused on the schema and data
+- `/sql-query-walkthrough` summons one focused on SQL queries and analysis
+- (Under the hood, there's a foundational skill called `sql-lab` that simply tells AI "this project has a `lab/` directory with `query.sql`, `run_sql.py`, etc., and you're allowed to run them." That's really all these commands do at their core—load the right context so AI can act intelligently in this space.)
+
+Once a tutor has been "summoned," do whatever you want with it:
+
+- **Wander.** Ask wildly off-topic questions. AI will follow you.
+- **Quit early.** You don't owe it an `end` or a polished note. If you've got what you came for after three messages, just close the session.
+- **Re-summon later.** Open a fresh session and run the command again any time you want to come back to a topic with a clean slate.
+- **Run sessions in parallel.** Different terminals, different angles on the same problem.
+- **Mix with your own exploration.** Poke around the database directly (in DBeaver, or just by skimming the TSVs in `lab/data/`), then jump back into chat with what you noticed.
+
+**You can also redefine "the problem" yourself.** `/sql-query-walkthrough` lists the built-in business problems, but nothing forces you to pick one. You can just say:
+
+> "I don't want to do one of the listed problems. I was poking at the data and I'm curious which industries have the highest average loan amount. Help me think through a query for that."
+
+The command isn't a rail—it's a context loader. Once AI knows it's in "SQL query mode" for this lab, you can take it anywhere.
+
+In fact, often the lightest path is **no command at all**: open `lab/*.sqlite` in DBeaver (or skim a few TSVs in `lab/data/`), find something that grabs your interest, then just ask AI about it in plain text. Skip the ceremony. Follow your curiosity.
+
+The commands exist for the moments you want a structured nudge. The rest of the time? **Just talk to AI like a coworker who happens to know this lab really well.**
+
 ---
 
 ## A Few Notes on Learning Style
@@ -342,12 +441,6 @@ Or use keywords:
 ```
 /sql-query-walkthrough default analysis
 ```
-
-### Explore with Database Tools
-
-If you've used database tools like DBeaver or DataGrip before, you can connect directly to the `lab/*.sqlite` file to explore data.
-
-I won't go into detail here—if you don't know how, ask AI.
 
 ---
 

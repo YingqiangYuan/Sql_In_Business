@@ -50,13 +50,7 @@ Practice without AI guidance:
 - [ ] **Reflection completed** — Asked AI at least one "what technique did this use?" question
 - [ ] **Independent exploration** — Attempted one problem without AI guidance first
 
-## Submission & Verification
-
-When you're done, run `/teach-check` to verify your work against the checklist. Say "ship it" when complete to generate RESULT.md, then share the RESULT.md file GitHub link with your instructor.
-
 ## Grading Rubric
-
-> **For instructors and /teach-check assistant** — Students may skip this section.
 
 ### File Artifacts (40%)
 - `lab/business-context.md` exists and contains meaningful content

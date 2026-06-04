@@ -304,6 +304,8 @@ Or you can modify `query.sql` yourself, try different approaches, and see how re
 
 ## A Complete Learning Flow Example
 
+> **Heads up before you read this:** what follows is **one** possible flow, not **the** flow. Read it for the rhythm, not as a checklist. There's an important note on flexibility right after the example—make sure to read it.
+
 Let me walk you through a complete learning session with a concrete example.
 
 Imagine you just switched to this branch and are encountering small business lending for the first time.
@@ -369,6 +371,39 @@ Each time you modify, run `run_sql.py`, check results.
 When you hit something you don't understand, ask AI directly (no need for a skill command, just type your question).
 
 Thirty minutes of tinkering like this will give you deeper understanding than just reading documentation.
+
+### Important: Don't Follow This Script Rigidly
+
+The walkthrough above is just an illustration. It is **not** a curriculum you have to complete in order.
+
+Here's what I'm afraid will happen: a student reads that example, then assumes the "right" way to learn is to type `/sql-learn-industry`, sit through one long session, type `end`, then type `/sql-explore-schema`, sit through another long session, type `end`… like they're working through a checklist. Then the next student copies the same rhythm. Pretty soon everyone thinks SQL learning means "running commands in order."
+
+That is **not** how to use these commands.
+
+**Think of each command as summoning a tutor with a specific focus, not as starting a course.**
+
+- `/sql-learn-industry` summons an AI focused on industry context
+- `/sql-explore-schema` summons one focused on the schema and data
+- `/sql-query-walkthrough` summons one focused on SQL queries and analysis
+- (Under the hood, there's a foundational skill called `sql-lab` that simply tells AI "this project has a `lab/` directory with `query.sql`, `run_sql.py`, etc., and you're allowed to run them." That's really all these commands do at their core—load the right context so AI can act intelligently in this space.)
+
+Once a tutor has been "summoned," do whatever you want with it:
+
+- **Wander.** Ask wildly off-topic questions. AI will follow you.
+- **Quit early.** You don't owe it an `end` or a polished note. If you've got what you came for after three messages, just close the session.
+- **Re-summon later.** Open a fresh session and run the command again any time you want to come back to a topic with a clean slate.
+- **Run sessions in parallel.** Different terminals, different angles on the same problem.
+- **Mix with your own exploration.** Poke around the database directly (in DBeaver, or just by skimming the TSVs in `lab/data/`), then jump back into chat with what you noticed.
+
+**You can also redefine "the problem" yourself.** `/sql-query-walkthrough` lists the built-in business problems, but nothing forces you to pick one. You can just say:
+
+> "I don't want to do one of the listed problems. I was poking at the data and I'm curious which industries have the highest average loan amount. Help me think through a query for that."
+
+The command isn't a rail—it's a context loader. Once AI knows it's in "SQL query mode" for this lab, you can take it anywhere.
+
+In fact, often the lightest path is **no command at all**: open `lab/*.sqlite` in DBeaver (or skim a few TSVs in `lab/data/`), find something that grabs your interest, then just ask AI about it in plain text. Skip the ceremony. Follow your curiosity.
+
+The commands exist for the moments you want a structured nudge. The rest of the time? **Just talk to AI like a coworker who happens to know this lab really well.**
 
 ---
 
