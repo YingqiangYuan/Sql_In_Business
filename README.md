@@ -1,559 +1,176 @@
-# Hands-On Practice: Learning a Real Business Scenario with the Five-Step Method
+# More Practice: Pick Your Own Industry, Be the Analyst
 
-> Last lesson covered methodology. This lesson, we roll up our sleeves and do it.
-
----
-
-## Welcome Back
-
-Congratulations on completing the previous lesson!
-
-If you haven't read it yet, I recommend going back first. That's where we explained why traditional problem-grinding is inefficient, why business context matters, and what the Five-Step Method is all about.
-
-This lesson, we're done with theory.
-
-**This lesson, you'll actually work through an entire business scenario using the Five-Step Method.**
-
-The case we've chosen is **Small Business Lending**—a classic scenario in the finance industry. Banks or fintech companies lend money to small businesses, then need to analyze which companies are likely to default, which customers are worth nurturing, how profitable the loan portfolio is...
-
-But remember: **This case is just an example.** The goal isn't to make you a small business lending expert. It's to help you master the learning method. Once you've got the method down, you can switch to any industry—e-commerce, healthcare, education, supply chain—and apply the same approach.
-
-Alright, let's dive in.
+> Last lesson, we walked through one business scenario together. This lesson, you pick the next one—and you're on your own.
 
 ---
 
-## First Things First: Know the Project Structure
+## What's Different This Time
 
-Before you start learning, you need to understand what's in this project and what each file does.
+In the previous lesson, I held your hand through small business lending. I told you which industry to look at, which problems to study, when to invoke which command. That was on purpose—you were learning the **method**.
 
-All practice materials live in the `lab/` directory. Let me walk you through it.
+This lesson is different. **You're going to do the whole loop again, but as the analyst.**
 
-### What's in the lab Directory?
+- You pick the industry.
+- You decide what's interesting in the data.
+- You write your own business questions.
+- You write your own SQL.
 
-Open `lab/` and you'll see these files:
+No more training wheels.
 
-**Core Data Files:**
-
-First, you'll notice files named after the scenario. For this small business lending case, you'll see names like `small_business_lending_xxx`:
-
-- `*_data_generator.py` — A Python script that generates sample data. Run it to create a SQLite database and a bunch of TSV files. All your practice is based on this generated data.
-
-- `*_er_document.md` — The business background document. It explains what this industry does, the core concepts, what tables are in the database, and what each field means. This is your gateway to understanding the business.
-
-- `*_sql_queries.md` — Business problems and reference SQL. It lists typical analysis questions for this scenario, each with a corresponding SQL solution. You can try solving them yourself first, or study the solutions directly.
-
-**Your Workbench:**
-
-- `query.sql` — Your SQL scratch pad. Write your SQL here, then run a script to execute it.
-- `run_sql.py` — Run this script to execute whatever's in `query.sql` and write results to the files below.
-- `result.md` — Query results displayed as a Markdown table for easy reading.
-- `result.txt` — Query results in command-line format.
-
-**Generated Data (appears after running the generator):**
-
-- `*.sqlite` — The SQLite database file. All your data lives here.
-- `data/` — A directory containing TSV exports of each table. You can open these to see what the data looks like.
-
-**AI-Generated Notes (appear after using skill commands):**
-
-- `business-context.md` — Industry background notes
-- `schema-notes.md` — Table structure notes
-- `business-problems.md` — Business problem notes
-
-These files are auto-generated when you use AI skill commands during learning. More on that later.
+The reason: a real analyst at a real company doesn't get handed a problem set. They walk into an unfamiliar business, get pointed at a database, and have to figure out what's worth asking. **That's the skill we're building.**
 
 ---
 
-## A Quick Aside: Why This Workflow Instead of a Database GUI?
+## The Datasets
 
-Before we set up the environment, let me explain why we built things this way—because if you've worked with databases before, our setup might look a little odd at first.
+We have a small library of business datasets sitting in `docs/business-dataset/`. Each subdirectory is a complete, self-contained world: business documentation, a data generator, a pre-built SQLite database, and a set of reference SQL queries.
 
-### The Traditional Way: Use a Database GUI
+The full menu is in [`docs/business-dataset/INDEX.md`](docs/business-dataset/INDEX.md). As of now, you have:
 
-Most people who write SQL day-to-day use a desktop database tool. Open the app, connect to a database, get a tree view of tables on the side, type SQL in one pane, hit run, see results in another pane.
+- **b2b_saas_demand_generation_high** — Stratosend, a fictional B2B SaaS API observability platform. Leads, accounts, opportunities, campaigns, multi-touch attribution. Good if you're into SaaS sales/marketing analytics.
+- **ecommerce_subscription_growth_marketing_high** — VerdantBox, a DTC organic food subscription business. Acquisition funnels, membership conversion, churn and reactivation. Good if you want growth-marketing analytics.
+- **fintech_smb_lending_pipeline_medium** — Pacific Bridge Lending. You already saw this in the last lesson; skip it unless you want a deeper second pass.
+- **health_insurance_prior_authorization_high** — Meridian Health Plan, the prior-authorization workflow at a regional payer. Approvals, denials, appeals, SLA tracking. Good if healthcare interests you.
+- **medical_devices_orthopedic_implant_tracking_high** — MidAtlantic Orthopedic, a hospital network's implant registry. Recall response, cost-per-case, adverse events. Good for ops/compliance analytics.
 
-A popular free option is **[DBeaver](https://dbeaver.io/download/)**—it works with just about every database out there. If you've never used one, download it and poke around for ten minutes; it's worth knowing what the "normal" workflow looks like.
-
-(And if you're wondering what database we actually use here: it's [SQLite](https://www.sqlite.org/index.html)—a tiny, file-based database that's perfect for learning. I won't go deep on it here; spend two minutes on the link if you're curious.)
-
-With DBeaver and SQLite, the workflow is simple:
-
-1. Open DBeaver → New Connection → SQLite, point it at `lab/*.sqlite`
-2. Browse the schema on the left
-3. Write SQL in the editor, hit run, results show up below
-
-This works. For solo exploration, it's perfectly fine.
-
-### The Problem: Your AI Has No Idea What You're Doing
-
-Here's the catch. We're in the AI era now. The most powerful thing on your desk isn't the database tool—it's the AI sitting next to you.
-
-When you write SQL inside DBeaver, your AI assistant is completely disconnected from your work:
-
-- It can't see the SQL you're writing
-- It can't run your SQL
-- It can't see the results
-- It can't even tell what's in the database
-
-So when you get stuck, the best you can do is copy SQL into a chat window, paste the error or result back, then carry the fix over manually. That's friction. And friction adds up fast when you're learning.
-
-### Our Approach: A Tiny Scaffold That AI Can See
-
-So we built a small scaffold that mimics the GUI workflow, but in a way AI can fully participate in:
-
-- `lab/query.sql` is your editor pane—where you write SQL
-- `lab/run_sql.py` is your "Run" button—execute it from the terminal
-- `lab/result.md` and `lab/result.txt` are your results pane—formatted output
-
-Same workflow as DBeaver: edit → run → see results. Except now everything is plain text files inside the project. Which means:
-
-- AI can read `query.sql` to see what you're trying
-- AI can run `run_sql.py` itself to test changes
-- AI can read `result.md` to see what came back
-- AI can directly edit your SQL when you say "fix this for me"
-
-The payoff: AI goes from a chat partner to an actual collaborator—one that can see your work, try things itself, and hand you back working code.
-
-### "But Some Database Tools Have Built-In AI…"
-
-True—some database GUIs now advertise AI features. Two problems with that:
-
-**One:** Database vendors aren't AI companies. The AI baked into a database tool is usually a generic, second-tier model wrapped around a chat box. The frontier models you use in Claude Code (or similar tools) are in a different league entirely.
-
-**Two:** Their AI is locked inside the database. It only sees your tables. It can't search the web, can't read external documentation, can't reference notes you've taken, can't pull in industry context. Real analysis often needs more than just the schema—and a sandboxed AI can't go get it for you.
-
-The philosophy here is: **keep everything in your own hands.** A plain `.sql` file, a small Python script, a markdown results file. Slightly more setup than clicking buttons in a GUI, sure—but dramatically more flexible, and a much better fit for how you'll actually work with AI going forward.
-
-Alright, that's the *why*. Now let's get the environment running.
+**Pick the one that genuinely grabs you.** Don't pick what looks "easy" or "interview-relevant"—pick what you'd actually want to dig into for an afternoon. Curiosity is the engine for this lesson.
 
 ---
 
-## Second: Get Your Environment Running
+## How to Set Up
 
-Before you start exploring data, you need to set up your environment.
+1. **Clear out the lab.** The `lab/` directory still has the previous lesson's lending files. Either delete the `*lending*` files or move them aside.
+2. **Copy your chosen dataset into `lab/`.** Grab everything from `docs/business-dataset/<your-pick>/` and drop it into `lab/`. That brings over the generator, the docs, the reference queries, and the pre-built `.sqlite`.
+3. **(Optional) Regenerate the data.** If you want a fresh roll of the dice, run `.venv/bin/python lab/*_data_generator.py`. Otherwise the bundled `.sqlite` is ready to query.
+4. **Sanity-check.** Open `lab/query.sql`, write `SELECT name FROM sqlite_master WHERE type='table';`, run it, look at `lab/result.md` to confirm the tables are there.
 
-### Install Dependencies
-
-This project uses Python, so you'll need to create a virtual environment and install dependencies. We use `mise` to manage these things.
-
-Open your terminal in the project root directory and run:
-
-```bash
-mise install
-mise run venv-create
-mise run inst
-```
-
-These three commands will:
-1. Install the correct version of Python and tools
-2. Create a Python virtual environment (in the `.venv/` directory)
-3. Install the required Python packages
-
-If you're not familiar with mise, just think of it as a tool that manages your dev environment, ensuring everyone uses the same tool versions.
-
-### Generate Data
-
-Once your environment is ready, generate the data. Navigate to the `lab/` directory and run the data generator:
-
-```bash
-.venv/bin/python lab/*_data_generator.py
-```
-
-After running, you'll see:
-- A new `.sqlite` file in `lab/`—that's your database
-- A bunch of `.tsv` files in `lab/data/`—these are exports of each table
-
-Your practice environment is now ready.
+That's it. Same `query.sql` → `run_sql.py` → `result.md` workflow you already know.
 
 ---
 
-## Third: Explore on Your Own
+## What I Want You to Actually Do
 
-Before I teach you how to use AI, I want you to explore by yourself first. This is important—**70% of your learning time should be self-exploration. AI is there to help when you get stuck.**
+Here's where this lesson gets pointed.
 
-### Read the Business Background
+### Phase 1: Speed-Read the Business (15–30 min)
 
-Open `lab/*_er_document.md` and spend a few minutes reading it.
+Open the `*_er_document.md` for your dataset. Skim it fast. Don't try to memorize. You're asking:
 
-This document tells you:
-- How small business lending works
-- What tables are in the database
-- What each field means
-- How tables relate to each other
+- What kind of business is this?
+- Who are the actors? (Customers, employees, products, transactions…)
+- What's the main flow of activity?
+- Which tables look central, which look auxiliary?
 
-You don't need to memorize every detail, but you should get a feel for the big picture: What does this business do? How is the data organized?
+If you want a guided pass, `/sql-learn-industry` and `/sql-explore-schema` still work here—the skills are dataset-agnostic. But try going *without* them first. **Reading a strange business cold is the actual skill.**
 
-### Scan the Business Problems
+### Phase 2: Generate Your Own Questions (this is the point)
 
-Open `lab/*_sql_queries.md` and skim through the problems.
+Now stop reading and start asking.
 
-Each problem explains:
-- Who's asking (Risk team? Operations? Management?)
-- Why this question matters (the business value)
-- How the reference SQL is written
+What would *you*, as a brand-new analyst at this company, want to know?
 
-You don't need to understand every SQL statement right now, but get a sense of what kinds of analysis this scenario typically requires.
+Some good starter prompts:
 
-### Run a SQL Query
+- "If I were the CEO, what's the one number I'd ask about first?"
+- "Where do customers seem to leak out of the funnel?"
+- "Which segment is the most profitable? The most fragile?"
+- "What looks weird in this data?"
 
-Now, let's get hands-on with a SQL query.
+**Write down at least five of your own questions before you write any SQL.** Don't open the reference `_sql_queries.md` yet. That file is a safety net—you can peek at it later, but only after you've taken your own swing.
 
-Open `lab/query.sql` and write a simple query. For example, count how many loan records exist:
+### Phase 3: Answer Them
 
-```sql
-SELECT COUNT(*) FROM loan;
-```
+Now write the SQL. You're allowed to:
 
-Save the file, then run in your terminal:
+- Ask AI for help (`/sql-query-walkthrough` is fine, but plain chat is also fine)
+- Glance at the reference queries for inspiration on table joins or unfamiliar columns
+- Get something wrong, then fix it
 
-```bash
-.venv/bin/python lab/run_sql.py
-```
-
-After running, open `lab/result.md` to see your results.
-
-Try a few more queries:
-
-```sql
--- See what columns are in the table
-SELECT * FROM loan LIMIT 5;
-
--- See what loan statuses exist
-SELECT DISTINCT current_status_id FROM loan;
-
--- Count records by status
-SELECT current_status_id, COUNT(*) FROM loan GROUP BY current_status_id;
-```
-
-Each time you modify `query.sql`, run `run_sql.py`, then check `result.md`.
-
-This is your main learning workflow: **edit query.sql → run script → view results → think → modify SQL again**.
+What you're *not* allowed to do: skip Phase 2 and just work through the reference questions. Those are someone else's mental model. We want yours.
 
 ---
 
-## Fourth: Use AI to Accelerate Learning
+## Why We're Doing This
 
-Alright, you've explored on your own and have a basic feel for the project.
+Let me be blunt about what we're training here, because it's easy to miss.
 
-Now let me teach you how to use AI to accelerate your learning.
+**The SQL skill that actually pays off in industry isn't fancy SQL.** It isn't perfect window functions. It isn't elegant self-joins. It isn't memorized `RANK()` / `DENSE_RANK()` patterns. Those are nice. They're learnable in a weekend.
 
-We provide three AI skill commands, corresponding to the first four steps of the Five-Step Method. Think of them as three specialized AI tutors, each focused on a different learning phase.
+**The skill that pays off is: walking into a strange business, understanding it fast, and writing SQL that solves their real problem.**
 
-### `/sql-learn-industry` — Understand Industry Background
+Think about it from the company's side. They don't need a SQL technician—Stack Overflow is free. They need someone who can read their schema, talk to a PM for ten minutes, and come back with a query that answers what was actually being asked.
 
-Use this command when you're completely unfamiliar with an industry.
+That's the hard part. And it's the part that interview grinding—LeetCode SQL, hard-mode problems with seven nested CTEs—doesn't teach you. Interview problems are puzzles. **Real analysis is comprehension.**
 
-After running it, AI will:
-- Read the business documentation for the current scenario
-- Ask you questions to gauge your familiarity with this industry
-- Based on your background, explain industry concepts using analogies, stories, and real examples
-- Search the web for current information when needed
+I'm not saying technique doesn't matter. It does. There's a future module called **`learn_sql_interview`** that will drill it—you'll need it for whiteboard rounds. But technique is the cheaper, more abundant skill. Plenty of people grind LeetCode. Far fewer can sit down in front of a strange schema and produce a useful query in an hour.
 
-You can interrupt anytime to ask questions. When you feel ready, type `end`, and it will compile your conversation into notes saved to `lab/business-context.md`.
+That second skill—business + data comprehension—is rare, expensive, and high-leverage. The catch is: **you usually only learn it by being inside a company.** No bootcamp drills it. No SQL textbook drills it. You either work as an analyst for a few years, or you don't get the reps.
 
-**When to use:** When you're completely unfamiliar with the industry, or want to deeply understand specific business concepts.
-
-### `/sql-explore-schema` — Get Familiar with Table Structure
-
-Use this command when you want to understand what tables exist and what they're for.
-
-After running it, AI will:
-- Actually run SQL queries to show you real data samples
-- Explain what each table represents in business terms
-- Explain what each field means
-- Show how tables relate to each other
-
-It doesn't just read documentation at you—it actually queries the database and uses real data to explain.
-
-When you feel ready, type `end`, and notes are saved to `lab/schema-notes.md`.
-
-**When to use:** When you want to understand what the data looks like and how tables connect.
-
-### `/sql-query-walkthrough` — Learn Business Problems and SQL
-
-Use this command when you want to dive deep into a specific business problem.
-
-After running it, AI will:
-- List all available business problems
-- Let you choose one you're interested in
-- Explain in plain language who's asking and why it matters
-- Break down the SQL line by line, with comments explaining what each part does
-- Actually run the query and show you results
-- Explain what the results mean
-
-You can ask for more explanation, more examples, or switch to a different problem—whatever you want.
-
-When you feel ready, type `end`, and notes are saved to `lab/business-problems.md`.
-
-**When to use:** When you want to deeply understand the business logic behind a SQL query.
-
-### Reflection (Step Five)
-
-Reflection doesn't need a special skill command.
-
-After finishing a problem, you can directly ask AI:
-- "What techniques did this SQL use?"
-- "When are window functions typically useful?"
-- "How would I modify this to aggregate by month?"
-
-Or you can modify `query.sql` yourself, try different approaches, and see how results change.
-
-**Real learning happens when you experiment hands-on.**
-
----
-
-## A Complete Learning Flow Example
-
-> **Heads up before you read this:** what follows is **one** possible flow, not **the** flow. Read it for the rhythm, not as a checklist. There's an important note on flexibility right after the example—make sure to read it.
-
-Let me walk you through a complete learning session with a concrete example.
-
-Imagine you just switched to this branch and are encountering small business lending for the first time.
-
-**Step 1: Understand the Industry**
-
-You're not very familiar with finance, so you start by having AI introduce the basics.
-
-In Claude Code, type:
-
-```
-/sql-learn-industry
-```
-
-AI will ask how familiar you are with finance, then tailor explanations to your level. It might explain: What is small business lending? Why do banks lend to small businesses? How do they manage risk?
-
-After ten minutes of conversation, you feel you've got it. Type `end`. AI compiles your notes.
-
-**Step 2: Get Familiar with the Data**
-
-Now you want to see what's in the database. Type:
-
-```
-/sql-explore-schema
-```
-
-AI walks you through each table: This is the customer table, recording businesses that apply for loans; this is the loan table, recording each loan; this is the payment table, recording each payment...
-
-It runs actual queries to show you what the data looks like. You can ask "what does this field mean" or "show me more data."
-
-After fifteen minutes, type `end`, notes saved.
-
-**Step 3 & 4: Learn Business Problems**
-
-You want to learn a specific SQL query. Type:
-
-```
-/sql-query-walkthrough
-```
-
-AI lists all available business problems. You pick "Analyze loan default rates."
-
-AI explains: This question comes from the risk team. They want to know which types of businesses are more likely to default so they can adjust approval policies. Then it breaks down the SQL line by line, explaining what each part does and why.
-
-It also runs the SQL, shows results, and explains what they mean.
-
-You ask questions, request more explanation, try variations.
-
-After twenty minutes, type `end`.
-
-**Step 5: Hands-On Reflection**
-
-Now, close the skill and try it yourself.
-
-Open `lab/query.sql`, copy the default rate analysis SQL you just learned. Then try modifying it:
-
-- What if I want to group by industry?
-- What if I only want to see large loans?
-- What if I want to add a time dimension?
-
-Each time you modify, run `run_sql.py`, check results.
-
-When you hit something you don't understand, ask AI directly (no need for a skill command, just type your question).
-
-Thirty minutes of tinkering like this will give you deeper understanding than just reading documentation.
-
-### Important: Don't Follow This Script Rigidly
-
-The walkthrough above is just an illustration. It is **not** a curriculum you have to complete in order.
-
-Here's what I'm afraid will happen: a student reads that example, then assumes the "right" way to learn is to type `/sql-learn-industry`, sit through one long session, type `end`, then type `/sql-explore-schema`, sit through another long session, type `end`… like they're working through a checklist. Then the next student copies the same rhythm. Pretty soon everyone thinks SQL learning means "running commands in order."
-
-That is **not** how to use these commands.
-
-**Think of each command as summoning a tutor with a specific focus, not as starting a course.**
-
-- `/sql-learn-industry` summons an AI focused on industry context
-- `/sql-explore-schema` summons one focused on the schema and data
-- `/sql-query-walkthrough` summons one focused on SQL queries and analysis
-- (Under the hood, there's a foundational skill called `sql-lab` that simply tells AI "this project has a `lab/` directory with `query.sql`, `run_sql.py`, etc., and you're allowed to run them." That's really all these commands do at their core—load the right context so AI can act intelligently in this space.)
-
-Once a tutor has been "summoned," do whatever you want with it:
-
-- **Wander.** Ask wildly off-topic questions. AI will follow you.
-- **Quit early.** You don't owe it an `end` or a polished note. If you've got what you came for after three messages, just close the session.
-- **Re-summon later.** Open a fresh session and run the command again any time you want to come back to a topic with a clean slate.
-- **Run sessions in parallel.** Different terminals, different angles on the same problem.
-- **Mix with your own exploration.** Poke around the database directly (in DBeaver, or just by skimming the TSVs in `lab/data/`), then jump back into chat with what you noticed.
-
-**You can also redefine "the problem" yourself.** `/sql-query-walkthrough` lists the built-in business problems, but nothing forces you to pick one. You can just say:
-
-> "I don't want to do one of the listed problems. I was poking at the data and I'm curious which industries have the highest average loan amount. Help me think through a query for that."
-
-The command isn't a rail—it's a context loader. Once AI knows it's in "SQL query mode" for this lab, you can take it anywhere.
-
-In fact, often the lightest path is **no command at all**: open `lab/*.sqlite` in DBeaver (or skim a few TSVs in `lab/data/`), find something that grabs your interest, then just ask AI about it in plain text. Skip the ceremony. Follow your curiosity.
-
-The commands exist for the moments you want a structured nudge. The rest of the time? **Just talk to AI like a coworker who happens to know this lab really well.**
-
----
-
-## A Few Notes on Learning Style
-
-### 30% Commands, 70% Exploration
-
-An important point: **Most of your time should be self-exploration, not following AI.**
-
-- 30% of time: Invoking skill commands, running scripts
-- 70% of time: Editing `query.sql`, viewing results, thinking, asking questions
-
-AI is your assistant, not your replacement. Real understanding comes from trying things yourself, making mistakes, and correcting them.
-
-### Language Choice
-
-Each AI skill supports language switching. If you want to communicate in Espanol:
-
-```
-/sql-learn-industry Please teach in Espanol
-```
-
-Or say "Please use Espanol" mid-conversation, and AI will switch.
-
-### Flexible Navigation
-
-You don't have to follow the order. If you're already familiar with this industry, skip step one. If you just want to learn a specific problem, jump straight there:
-
-```
-/sql-query-walkthrough problem 3
-```
-
-Or use keywords:
-
-```
-/sql-query-walkthrough default analysis
-```
-
----
-
-## This Is Just the Beginning
-
-Finally, I want to emphasize: **This small business lending case is just an example.**
-
-We designed this case for teaching purposes, giving you a concrete scenario to practice the Five-Step Method. But the method is the point, not this specific case.
-
-After completing this branch, you can switch to other branches—each branch is a different industry scenario: e-commerce, healthcare, education, supply chain...
-
-You'll find that regardless of industry, the learning method is the same:
-
-1. Understand industry background
-2. Get familiar with table structure and business concepts
-3. Understand the business problem
-4. Solve with SQL
-5. Reflect on techniques learned
-
-**With the right method, the rest is just practice.**
-
-If you need to learn a specific industry (say, the company you're interviewing at is in healthcare) but it's not in the current branches, contact your instructor—we'll try to add it.
+That's the wall this lesson tries to break. We can't give you a job, but we can give you the kind of artifact an analyst sees on their first day: an unfamiliar business, an unfamiliar schema, and the freedom to ask whatever you want. **Get your reps here.**
 
 ---
 
 ## Mentor's Note
 
-This lesson doesn't really introduce new concepts—it's about getting you hands-on.
+If you only finish one exercise from this whole course, make it this one. Done well, this lesson is probably worth more than the rest of the course combined.
 
-But getting hands-on is itself important. Too many people watch tutorials but never actually run code. They think they understand, but they only "watched and understood"—the moment they try to actually do something, they're stuck.
+Most students will read this section and still default to the reference queries. They'll feel safer copying a known-good solution than writing their own bad one. I get it. But that instinct is the exact thing standing between you and an analyst job.
 
-I hope you take time to actually walk through this process. Not reading my words, but running `run_sql.py` yourself, modifying `query.sql` yourself, asking AI questions yourself.
+So here's my ask: **write at least one bad query.** One that turns out not to answer your question. One that returns 0 rows when you expected 200. One you have to revise three times. The mistake is the lesson. The fix is the learning.
 
-In learning tech, what your eyes see accounts for at most 30%. What your hands practice is what's real.
+Also: don't rush. Pick one dataset. Spend three hours on it. Get curious. Notice something weird in the data. Chase it. Ask AI dumb questions. Pretend you're presenting findings to a manager tomorrow.
 
-Also, about using AI—I've seen two extremes.
-
-Some people refuse to use AI at all, thinking they need to "figure it out themselves." They get stuck on basic issues and waste tons of time.
-
-Others rely completely on AI, having it write all their code without thinking. They learn nothing and can't work without AI.
-
-The right approach is in the middle: **Try yourself first. When stuck, ask AI. When AI gives an answer, understand it—don't just copy mindlessly.**
-
-Skills learned this way are truly yours.
-
-Alright, time to get hands-on. Below are the exercises.
+The volume of datasets here is a temptation—you'll want to "sample" all five. Resist. **Going deep on one is worth more than sampling all five.** When you do feel done with one, then yes, pick another. By your third dataset, you'll have a different relationship with strange databases.
 
 ---
 
 ## Exercises
 
-### Exercise 1: Complete the Five Steps
+### Exercise 1: One Dataset, Deep
 
-**Your task:** Use the Five-Step Method to fully learn this small business lending scenario.
+**Your task:** Pick a dataset, set it up, and produce your own analysis.
 
-Specifically:
+1. Pick one dataset from `docs/business-dataset/INDEX.md` (not the lending one you already did).
+2. Copy it into `lab/`. Regenerate data if you want.
+3. Skim the `*_er_document.md`. Take notes if it helps.
+4. **Write down 5 of your own business questions.** In plain English, no SQL yet.
+5. Pick 3 of them and write SQL to answer them. Each query should run cleanly via `run_sql.py`.
+6. For each query, write one sentence explaining what the result *tells the business*. Not what the SQL does—what the **finding** is.
 
-1. Run `/sql-learn-industry`, understand industry background (type `end` to generate notes)
-2. Run `/sql-explore-schema`, get familiar with table structure (type `end` to generate notes)
-3. Run `/sql-query-walkthrough`, learn at least two business problems (type `end` to generate notes)
-4. Write or modify at least three SQL queries in `query.sql`, run and view results
-5. Ask AI at least one reflection question (e.g., "What techniques did this SQL use?")
+When done, you should have: 5 questions, 3 queries, 3 findings.
 
-When done, your `lab/` directory should contain:
-- `business-context.md`
-- `schema-notes.md`
-- `business-problems.md`
-- Your own `query.sql`
+### Exercise 2 (Bonus): A Second Industry
 
-### Exercise 2: Independent Exploration
-
-**Your task:** Without using skills, explore a business problem on your own.
-
-1. Open `lab/*_sql_queries.md`, pick a problem you haven't studied
-2. Read the problem description, understand the requirements
-3. **Try writing the SQL yourself first** (don't look at the answer yet)
-4. Run `run_sql.py` and check results
-5. Then look at the reference answer, compare your approach
-6. Ask AI about anything you don't understand
-
-This exercise is about experiencing "learning without AI guidance"—closer to real work scenarios.
+Do Exercise 1 again with a completely different industry. The point isn't volume—it's noticing that your *method* transfers even when the domain doesn't.
 
 ---
 
 ## Quick Reference
 
-**Environment Setup:**
+**Set up a new dataset:**
 
 ```bash
-mise install                              # Install tools
-mise run venv-create                      # Create virtual environment
-mise run inst                             # Install dependencies
-.venv/bin/python lab/*_data_generator.py  # Generate data
+# 1. Clear old files from lab/ (or just move them aside)
+# 2. Copy your chosen dataset
+cp -r docs/business-dataset/<dataset-name>/* lab/
+
+# 3. (Optional) Regenerate data
+.venv/bin/python lab/*_data_generator.py
 ```
 
-**Running SQL:**
+**Run SQL (same as before):**
 
 ```bash
-.venv/bin/python lab/run_sql.py           # Run query.sql
-.venv/bin/python lab/run_sql.py -k 10     # Show only first 10 rows
+.venv/bin/python lab/run_sql.py
+.venv/bin/python lab/run_sql.py -k 10
 ```
 
-**AI Skill Commands:**
+**AI Skills (use when helpful, skip when not):**
 
 ```
-/sql-learn-industry     # Understand industry background
-/sql-explore-schema     # Get familiar with table structure
-/sql-query-walkthrough  # Learn business problems and SQL
+/sql-learn-industry     # If you want a guided industry overview
+/sql-explore-schema     # If you want a guided schema tour
+/sql-query-walkthrough  # If you want to explore the reference queries
 ```
 
-**Key Files:**
-
-- `lab/query.sql` — Your SQL workbench
-- `lab/result.md` — Query results
-- `lab/*_er_document.md` — Business background document
-- `lab/*_sql_queries.md` — Business problems and reference SQL
+But remember: **the goal this time is asking your own questions, not running through theirs.**
