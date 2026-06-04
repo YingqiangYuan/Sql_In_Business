@@ -5,6 +5,8 @@
 .claude/skills/write-agent-skill
 .idea
 tmp
+docs/business-dataset/*/data
+docs/business-dataset/*/*.sqlite
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
