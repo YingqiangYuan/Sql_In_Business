@@ -23,25 +23,19 @@
 
 ## 可选的数据集
 
-我们在 `docs/business-dataset/` 下放了一小批业务数据集。每个子目录都是一个完整、独立的"小世界"：业务文档、数据生成器、预先生成好的 SQLite 数据库、一份参考 SQL 查询。
+我们在 `docs/business-dataset/` 下放了一小批业务数据集。每个子目录都是一个完整、独立的"小世界"：业务文档、数据生成器、一份参考 SQL 查询。
 
-完整清单在 [`docs/business-dataset/INDEX.md`](docs/business-dataset/INDEX.md)。目前你有：
+**继续往下读之前，先去扫一眼 [`docs/business-dataset/INDEX-cn.md`](docs/business-dataset/INDEX-cn.md)。** 那里每个数据集都有一段简介（属于什么行业、规模多大、能做哪些分析）。挑那个**真正勾起你兴趣**的——不要选"看起来简单"的，也不要选"面试可能问"的，选你愿意泡一整个下午去琢磨的那个。这一课的发动机是好奇心。
 
-- **b2b_saas_demand_generation_high** — Stratosend，一个虚构的 B2B SaaS API 可观测性平台。Leads、accounts、opportunities、campaigns、多触点归因。对 SaaS 销售/营销分析感兴趣可以选这个。
-- **ecommerce_subscription_growth_marketing_high** — VerdantBox，一个 DTC 有机食品订阅业务。获客漏斗、会员转化、流失与召回。想学增长营销分析的选这个。
-- **fintech_smb_lending_pipeline_medium** — Pacific Bridge Lending。这就是你上一课做过的那个，**跳过它**——除非你想再深挖一遍。
-- **health_insurance_prior_authorization_high** — Meridian Health Plan，一个地区性医保公司的"预先授权"（prior authorization）流程。审批、拒赔、申诉、SLA 监控。对医疗保险行业感兴趣的选这个。
-- **medical_devices_orthopedic_implant_tracking_high** — MidAtlantic Orthopedic，一家医院网络的植入物登记系统。召回响应、单次手术成本、不良事件。对运营/合规分析感兴趣的可以选这个。
-
-**选那个真正勾起你兴趣的。** 不要选"看起来简单"的，也不要选"面试可能问"的——选你愿意泡一整个下午去琢磨的那个。这一课的发动机是好奇心。
+提一句：如果你在清单里看到小微贷款那个数据集，那就是你上一课做过的，**跳过它**——除非你想再深挖一遍。
 
 ---
 
 ## 怎么把环境搞起来
 
 1. **清空 lab。** `lab/` 目录里还留着上一课的贷款文件。要么删了，要么挪到别的地方。
-2. **把你选的数据集复制进 lab。** 把 `docs/business-dataset/<你选的目录>/` 下的所有东西都搬到 `lab/` 里。这一步会把生成器、文档、参考查询、还有预先生成好的 `.sqlite` 都搬过来。
-3. **（可选）重新生成数据。** 想要一份新鲜的数据，跑一下 `.venv/bin/python lab/*_data_generator.py`。不跑也行，自带的 `.sqlite` 已经能用了。
+2. **把你选的数据集复制进 lab。** 把 `docs/business-dataset/<你选的目录>/` 下的所有东西都搬到 `lab/` 里。这一步会把生成器、文档、参考查询都搬过来。
+3. **生成数据。** 跑一下 `.venv/bin/python lab/*_data_generator.py`。这一步会在 `lab/` 下生成 `.sqlite` 数据库和 `data/` TSV 导出。
 4. **测一下能不能用。** 打开 `lab/query.sql`，写一句 `SELECT name FROM sqlite_master WHERE type='table';`，跑一下，看 `lab/result.md` 里有没有正确列出表。
 
 完了。还是你已经熟的 `query.sql` → `run_sql.py` → `result.md` 工作流。
@@ -154,7 +148,7 @@
 # 2. 把你选的数据集复制过来
 cp -r docs/business-dataset/<dataset-name>/* lab/
 
-# 3. （可选）重新生成数据
+# 3. 生成数据库和 TSV 导出
 .venv/bin/python lab/*_data_generator.py
 ```
 

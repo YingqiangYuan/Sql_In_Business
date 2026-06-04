@@ -9,3 +9,7 @@ Introduction to the business-first SQL learning philosophy. Explains why LeetCod
 ## 02-Small-Business-Lending
 
 Your first hands-on practice applying the Five-Step Method. Work through a FinTech small business lending scenario—a mid-sized lender analyzing loan applications, disbursements, repayments, and defaults. Use three AI skill commands (`/sql-learn-industry`, `/sql-explore-schema`, `/sql-query-walkthrough`) to explore industry context, database schema, and business problems. Practice the 70% exploration / 30% AI guidance principle. By the end, you'll have generated learning notes and written your own SQL queries against real lending data.
+
+## 03-More-Practice
+
+Step out of the guided seat and become the analyst. Pick any dataset from `docs/business-dataset/`—SaaS, e-commerce, health insurance, medical devices, and more—copy it into `lab/`, and explore on your own. Write five of your own business questions, answer three with SQL, explain what each result tells the business. The skill being practiced: rapidly comprehending an unfamiliar business and turning it into useful SQL—the rare capability real companies actually hire for.

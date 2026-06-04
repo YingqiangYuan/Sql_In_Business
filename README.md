@@ -23,25 +23,19 @@ The reason: a real analyst at a real company doesn't get handed a problem set. T
 
 ## The Datasets
 
-We have a small library of business datasets sitting in `docs/business-dataset/`. Each subdirectory is a complete, self-contained world: business documentation, a data generator, a pre-built SQLite database, and a set of reference SQL queries.
+We have a small library of business datasets sitting in `docs/business-dataset/`. Each subdirectory is a complete, self-contained world: business documentation, a data generator, and a set of reference SQL queries.
 
-The full menu is in [`docs/business-dataset/INDEX.md`](docs/business-dataset/INDEX.md). As of now, you have:
+**Go skim [`docs/business-dataset/INDEX.md`](docs/business-dataset/INDEX.md) before you keep reading.** It has a one-paragraph summary of each dataset (industry, scale, what kinds of analyses it supports). Pick the one that genuinely grabs you—not what looks "easy" or "interview-relevant," but what you'd actually want to dig into for an afternoon. Curiosity is the engine for this lesson.
 
-- **b2b_saas_demand_generation_high** — Stratosend, a fictional B2B SaaS API observability platform. Leads, accounts, opportunities, campaigns, multi-touch attribution. Good if you're into SaaS sales/marketing analytics.
-- **ecommerce_subscription_growth_marketing_high** — VerdantBox, a DTC organic food subscription business. Acquisition funnels, membership conversion, churn and reactivation. Good if you want growth-marketing analytics.
-- **fintech_smb_lending_pipeline_medium** — Pacific Bridge Lending. You already saw this in the last lesson; skip it unless you want a deeper second pass.
-- **health_insurance_prior_authorization_high** — Meridian Health Plan, the prior-authorization workflow at a regional payer. Approvals, denials, appeals, SLA tracking. Good if healthcare interests you.
-- **medical_devices_orthopedic_implant_tracking_high** — MidAtlantic Orthopedic, a hospital network's implant registry. Recall response, cost-per-case, adverse events. Good for ops/compliance analytics.
-
-**Pick the one that genuinely grabs you.** Don't pick what looks "easy" or "interview-relevant"—pick what you'd actually want to dig into for an afternoon. Curiosity is the engine for this lesson.
+One note: if you see the small-business lending dataset in there, that's the one you already did last lesson—skip it unless you want a deeper second pass.
 
 ---
 
 ## How to Set Up
 
 1. **Clear out the lab.** The `lab/` directory still has the previous lesson's lending files. Either delete the `*lending*` files or move them aside.
-2. **Copy your chosen dataset into `lab/`.** Grab everything from `docs/business-dataset/<your-pick>/` and drop it into `lab/`. That brings over the generator, the docs, the reference queries, and the pre-built `.sqlite`.
-3. **(Optional) Regenerate the data.** If you want a fresh roll of the dice, run `.venv/bin/python lab/*_data_generator.py`. Otherwise the bundled `.sqlite` is ready to query.
+2. **Copy your chosen dataset into `lab/`.** Grab everything from `docs/business-dataset/<your-pick>/` and drop it into `lab/`. That brings over the generator, the docs, and the reference queries.
+3. **Generate the data.** Run `.venv/bin/python lab/*_data_generator.py`. This creates the `.sqlite` database and the `data/` TSV exports inside `lab/`.
 4. **Sanity-check.** Open `lab/query.sql`, write `SELECT name FROM sqlite_master WHERE type='table';`, run it, look at `lab/result.md` to confirm the tables are there.
 
 That's it. Same `query.sql` → `run_sql.py` → `result.md` workflow you already know.
@@ -154,7 +148,7 @@ Do Exercise 1 again with a completely different industry. The point isn't volume
 # 2. Copy your chosen dataset
 cp -r docs/business-dataset/<dataset-name>/* lab/
 
-# 3. (Optional) Regenerate data
+# 3. Generate the database and TSV exports
 .venv/bin/python lab/*_data_generator.py
 ```
 
