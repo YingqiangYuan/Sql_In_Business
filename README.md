@@ -64,6 +64,70 @@ These files are auto-generated when you use AI skill commands during learning. M
 
 ---
 
+## A Quick Aside: Why This Workflow Instead of a Database GUI?
+
+Before we set up the environment, let me explain why we built things this way—because if you've worked with databases before, our setup might look a little odd at first.
+
+### The Traditional Way: Use a Database GUI
+
+Most people who write SQL day-to-day use a desktop database tool. Open the app, connect to a database, get a tree view of tables on the side, type SQL in one pane, hit run, see results in another pane.
+
+A popular free option is **[DBeaver](https://dbeaver.io/download/)**—it works with just about every database out there. If you've never used one, download it and poke around for ten minutes; it's worth knowing what the "normal" workflow looks like.
+
+(And if you're wondering what database we actually use here: it's [SQLite](https://www.sqlite.org/index.html)—a tiny, file-based database that's perfect for learning. I won't go deep on it here; spend two minutes on the link if you're curious.)
+
+With DBeaver and SQLite, the workflow is simple:
+
+1. Open DBeaver → New Connection → SQLite, point it at `lab/*.sqlite`
+2. Browse the schema on the left
+3. Write SQL in the editor, hit run, results show up below
+
+This works. For solo exploration, it's perfectly fine.
+
+### The Problem: Your AI Has No Idea What You're Doing
+
+Here's the catch. We're in the AI era now. The most powerful thing on your desk isn't the database tool—it's the AI sitting next to you.
+
+When you write SQL inside DBeaver, your AI assistant is completely disconnected from your work:
+
+- It can't see the SQL you're writing
+- It can't run your SQL
+- It can't see the results
+- It can't even tell what's in the database
+
+So when you get stuck, the best you can do is copy SQL into a chat window, paste the error or result back, then carry the fix over manually. That's friction. And friction adds up fast when you're learning.
+
+### Our Approach: A Tiny Scaffold That AI Can See
+
+So we built a small scaffold that mimics the GUI workflow, but in a way AI can fully participate in:
+
+- `lab/query.sql` is your editor pane—where you write SQL
+- `lab/run_sql.py` is your "Run" button—execute it from the terminal
+- `lab/result.md` and `lab/result.txt` are your results pane—formatted output
+
+Same workflow as DBeaver: edit → run → see results. Except now everything is plain text files inside the project. Which means:
+
+- AI can read `query.sql` to see what you're trying
+- AI can run `run_sql.py` itself to test changes
+- AI can read `result.md` to see what came back
+- AI can directly edit your SQL when you say "fix this for me"
+
+The payoff: AI goes from a chat partner to an actual collaborator—one that can see your work, try things itself, and hand you back working code.
+
+### "But Some Database Tools Have Built-In AI…"
+
+True—some database GUIs now advertise AI features. Two problems with that:
+
+**One:** Database vendors aren't AI companies. The AI baked into a database tool is usually a generic, second-tier model wrapped around a chat box. The frontier models you use in Claude Code (or similar tools) are in a different league entirely.
+
+**Two:** Their AI is locked inside the database. It only sees your tables. It can't search the web, can't read external documentation, can't reference notes you've taken, can't pull in industry context. Real analysis often needs more than just the schema—and a sandboxed AI can't go get it for you.
+
+The philosophy here is: **keep everything in your own hands.** A plain `.sql` file, a small Python script, a markdown results file. Slightly more setup than clicking buttons in a GUI, sure—but dramatically more flexible, and a much better fit for how you'll actually work with AI going forward.
+
+Alright, that's the *why*. Now let's get the environment running.
+
+---
+
 ## Second: Get Your Environment Running
 
 Before you start exploring data, you need to set up your environment.
@@ -342,12 +406,6 @@ Or use keywords:
 ```
 /sql-query-walkthrough default analysis
 ```
-
-### Explore with Database Tools
-
-If you've used database tools like DBeaver or DataGrip before, you can connect directly to the `lab/*.sqlite` file to explore data.
-
-I won't go into detail here—if you don't know how, ask AI.
 
 ---
 

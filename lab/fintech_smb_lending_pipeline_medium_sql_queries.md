@@ -4,6 +4,8 @@
 
 This document provides **20 business-oriented SQL queries** designed for the `fintech_smb_lending_pipeline_medium` dataset. Each query addresses a real-world business question that stakeholders at Pacific Bridge Lending might ask when analyzing their lending operations, risk management, and portfolio performance.
 
+> **Reference date convention.** The dataset is anchored to a fixed `REFERENCE_DATE = 2026-06-03`. Queries that need "today" use the literal `'2026-06-03'` instead of `DATE('now')` so results stay reproducible regardless of when you execute them. If you re-anchor the dataset to a different reference date, replace this literal across the queries below.
+
 ---
 
 ## Query Index
@@ -13,19 +15,19 @@ This document provides **20 business-oriented SQL queries** designed for the `fi
 | 1 | Risk Grade Pricing Alignment Analysis | Executive | Aggregation + Join |
 | 2 | Industry Portfolio Concentration Dashboard | Manager | Aggregation + Join |
 | 3 | Approval Leakage - False Rejection Analysis | Analyst | Subquery + Join |
-| 4 | Early Warning Signals Before Default | Analyst | Window Function + Join |
+| 4 | Early Warning Signals Before Default | Analyst | CTE + Join |
 | 5 | Customer Lifecycle Value Comparison | Executive | Aggregation + Join |
 | 6 | Monthly Application Volume Trends | Operations | Date Aggregation |
 | 7 | Loan Officer Performance Scorecard | Manager | Aggregation + Join |
 | 8 | Payment Behavior Cohort Analysis | Analyst | CTE + Aggregation |
 | 9 | Top 10 Highest Risk Outstanding Loans | Operations | Join + Subquery |
 | 10 | Default Recovery Rate by Risk Grade | Finance | Aggregation + Join |
-| 11 | Customer Acquisition Cost by Region | Finance | Aggregation + Join |
+| 11 | Application Volume & Conversion by Region | Finance | Aggregation + Join |
 | 12 | Repeat Customer Retention Metrics | Manager | CTE + Join |
 | 13 | Portfolio Vintage Analysis | Analyst | Date + Aggregation |
-| 14 | Late Payment Trend Analysis | Operations | Window Function |
+| 14 | Late Payment Trend Analysis | Operations | Date Aggregation |
 | 15 | Loan Amount vs Credit Score Correlation | Analyst | Aggregation |
-| 16 | Risk Grade Migration Opportunities | Manager | Subquery + Join |
+| 16 | Risk Grade Re-Pricing Opportunities | Manager | Subquery + Join |
 | 17 | Monthly Cash Flow Projection | Finance | Aggregation + Date |
 | 18 | Application Processing Time Analysis | Operations | Date Calculation |
 | 19 | Industry-Specific Default Patterns | Executive | CTE + Aggregation |
@@ -63,7 +65,7 @@ ORDER BY pricing_gap_pct ASC;
 ```
 
 **Expected Result Description:**
-Returns one row per risk grade showing total loans, default counts, actual vs implied default rates, and the pricing gap. Negative pricing gaps indicate underpricing (actual defaults exceed assumptions), while positive gaps indicate overpricing. Grade C is expected to show a significant negative gap (~-5.2%), meaning Pacific Bridge loses money on these loans. Grade A may show customers withdrawing due to rates being too high relative to risk. This analysis quantifies the $1.1M-$2.0M annual loss mentioned in the consulting project.
+Returns one row per risk grade showing total loans, default counts, actual vs implied default rates, and the pricing gap. In this dataset `pricing_gap_pct = implied − actual`, so negative gaps mean the grade is *under-priced* (actual defaults exceed the rate the pricing model assumed). Expected outputs: Grade C shows a clear negative gap (~−4pp; actual ~10% vs implied 6.0%) — the headline mispricing the analysis exists to surface. Grades A and B are priced within ~1pp of implied; Grade D is ~2pp under-priced; Grade E is within ~1pp. Combined with the volume on Grade C (~28% of the portfolio), this quantifies the underpriced-risk exposure the CRO needs to address through repricing or tighter underwriting on the C tier.
 
 ---
 
@@ -98,7 +100,7 @@ ORDER BY total_outstanding DESC;
 ```
 
 **Expected Result Description:**
-Returns industry-level metrics showing application volume, loan counts, outstanding balances, and default rates. Restaurants are expected to show ~18% of applications but ~28% of outstanding balance, revealing concentration risk. The query also compares current default rates against historical baselines to identify industries performing worse than expected. This supports Q2 (portfolio concentration) and helps justify sector-specific lending caps or pricing adjustments.
+Returns industry-level metrics showing application volume, loan counts, outstanding balances, and default rates. In this dataset Restaurants account for ~18% of applications and ~18% of outstanding balance; combined with Hospitality (~9%) the cyclical hospitality+food cluster is ~27% of the portfolio — a single-shock concentration the board cares about. The query also compares actual default rates against the per-industry historical baseline (Restaurants 9.5%, Hospitality 12.4%, Construction 11.3%, etc.) to flag sectors performing worse than expected. Supports Q2 (portfolio concentration) and motivates sector-specific lending caps or pricing adjustments.
 
 ---
 
@@ -146,7 +148,7 @@ LIMIT 50;
 ```
 
 **Expected Result Description:**
-Returns up to 50 rejected applications where the customer's profile (credit score, revenue, employees) matches or exceeds successful borrowers. Each row represents a potential false rejection. The analysis shows how close these rejected customers are to the "successful borrower" benchmark. Expected to find ~23% of rejections (170 per year) meeting this criteria, representing ~$850K in lost annual interest income. This directly supports Q3 (approval leakage) and provides specific applications for manual review and model recalibration.
+Returns up to 50 rejected applications where the customer's profile (credit score, revenue, employees) matches or exceeds successful borrowers. Each row represents a potential false rejection. Across the full rejected pool (~780 applications), roughly 15–20% satisfy these three thresholds simultaneously — the candidate pool of false negatives — but `LIMIT 50` returns only the top 50 by credit score for manual review. **To estimate total leakage volume and revenue impact, remove the LIMIT and count rows;** the LIMIT here keeps the result set human-scannable for an underwriting committee. This supports Q3 (approval leakage) and provides specific applications for manual review and model recalibration.
 
 ---
 
@@ -155,12 +157,14 @@ Returns up to 50 rejected applications where the customer's profile (credit scor
 **Business Context:**
 The Collections Manager wants to implement a proactive outreach program to prevent defaults before they happen. Historically, the company has only acted after loans became 90+ days past due, by which point recovery is difficult. This analysis examines payment behavior in the months leading up to defaults to identify early warning patterns like increasing lateness or partial payments. If the team can detect deterioration 3+ months early, they can intervene with restructuring offers, saving losses and customer relationships.
 
-**Category:** Window Function + Join
+**Category:** CTE + Join
 **Difficulty:** Advanced
 **Business Role:** Analyst
 
 ```sql
--- Analyze payment behavior patterns in the 3 months before defaults
+-- Analyze payment behavior patterns in the 3 months before defaults.
+-- Uses rs.scheduled_payment (per-installment) rather than l.monthly_payment so
+-- the % calculation is robust to last-installment rounding differences.
 WITH default_loan_payments AS (
     SELECT
         de.loan_id,
@@ -169,12 +173,12 @@ WITH default_loan_payments AS (
         p.installment_number,
         p.days_late,
         p.payment_amount,
-        l.monthly_payment,
-        ROUND(100.0 * p.payment_amount / l.monthly_payment, 2) AS pct_of_scheduled,
+        rs.scheduled_payment,
+        ROUND(100.0 * p.payment_amount / rs.scheduled_payment, 2) AS pct_of_scheduled,
         JULIANDAY(de.default_date) - JULIANDAY(p.payment_date) AS days_before_default
     FROM default_event de
-    JOIN loan l ON de.loan_id = l.id
-    JOIN payment p ON l.id = p.loan_id
+    JOIN payment p ON de.loan_id = p.loan_id
+    JOIN repayment_schedule rs ON p.loan_id = rs.loan_id AND p.installment_number = rs.installment_number
     WHERE JULIANDAY(de.default_date) - JULIANDAY(p.payment_date) BETWEEN 0 AND 90
 )
 SELECT
@@ -194,7 +198,7 @@ LIMIT 20;
 ```
 
 **Expected Result Description:**
-Returns defaulted loans with aggregated payment behavior metrics from the 90 days before default. Shows average lateness, maximum lateness, payment completion percentage, and counts of problematic payments. Expected to find that 72% of defaults showed deteriorating behavior (late payments, partial payments) in this window. Loans with avg_days_late > 10 or avg_pct_paid < 90% are strong candidates for early intervention. This supports Q4 (early warning signals) and justifies building a predictive monitoring dashboard.
+Returns defaulted loans with aggregated payment behavior metrics from the 90 days before default. Shows average lateness, maximum lateness, payment completion percentage, and counts of problematic payments. In this dataset, defaulted loans average ~12.5 days late and ~90% of scheduled paid in their last 3 installments — versus ~4 days late and ~98.5% paid for the overall population — so the deterioration is clearly visible. Roughly ~70% of defaults exhibit explicit warning signals (the `default_event.had_early_warning` flag in the source data tracks the same population). Loans with avg_days_late > 10 or avg_pct_paid < 90% are strong candidates for early intervention. This supports Q4 (early warning signals) and justifies building a predictive monitoring dashboard.
 
 ---
 
@@ -208,29 +212,51 @@ The CEO is reviewing the customer acquisition strategy and budget allocation. Th
 **Business Role:** Executive
 
 ```sql
--- Compare performance metrics between repeat and first-time customers
+-- Compare performance metrics between repeat and first-time customers.
+-- Customer-level metrics (count, credit score) are computed in a CTE keyed by
+-- customer so a multi-loan customer's credit score isn't double-counted in
+-- the average. Loan/default metrics come from a separate aggregate.
+WITH customer_agg AS (
+    SELECT
+        is_repeat_customer,
+        COUNT(*) AS total_customers,
+        ROUND(AVG(credit_score), 0) AS avg_credit_score
+    FROM customer
+    GROUP BY is_repeat_customer
+),
+loan_agg AS (
+    SELECT
+        c.is_repeat_customer,
+        COUNT(DISTINCT a.id) AS total_applications,
+        COUNT(DISTINCT l.id) AS total_loans,
+        COUNT(de.id) AS defaults,
+        ROUND(AVG(l.approved_amount), 2) AS avg_loan_amount,
+        ROUND(SUM(l.outstanding_balance), 2) AS total_outstanding
+    FROM customer c
+    LEFT JOIN application a ON c.id = a.customer_id
+    LEFT JOIN loan l ON a.id = l.application_id
+    LEFT JOIN default_event de ON l.id = de.loan_id
+    GROUP BY c.is_repeat_customer
+)
 SELECT
-    c.is_repeat_customer,
-    CASE WHEN c.is_repeat_customer = 1 THEN 'Repeat Customer' ELSE 'First-Time Customer' END AS customer_type,
-    COUNT(DISTINCT c.id) AS total_customers,
-    COUNT(DISTINCT a.id) AS total_applications,
-    COUNT(DISTINCT l.id) AS total_loans,
-    ROUND(100.0 * COUNT(DISTINCT l.id) / COUNT(DISTINCT a.id), 2) AS approval_rate_pct,
-    ROUND(AVG(l.approved_amount), 2) AS avg_loan_amount,
-    ROUND(SUM(l.outstanding_balance), 2) AS total_outstanding,
-    COUNT(de.id) AS defaults,
-    ROUND(100.0 * COUNT(de.id) / COUNT(DISTINCT l.id), 2) AS default_rate_pct,
-    ROUND(AVG(c.credit_score), 0) AS avg_credit_score
-FROM customer c
-LEFT JOIN application a ON c.id = a.customer_id
-LEFT JOIN loan l ON a.id = l.application_id
-LEFT JOIN default_event de ON l.id = de.loan_id
-GROUP BY c.is_repeat_customer
-ORDER BY c.is_repeat_customer DESC;
+    ca.is_repeat_customer,
+    CASE WHEN ca.is_repeat_customer = 1 THEN 'Repeat Customer' ELSE 'First-Time Customer' END AS customer_type,
+    ca.total_customers,
+    la.total_applications,
+    la.total_loans,
+    ROUND(100.0 * la.total_loans / la.total_applications, 2) AS approval_rate_pct,
+    la.avg_loan_amount,
+    la.total_outstanding,
+    la.defaults,
+    ROUND(100.0 * la.defaults / la.total_loans, 2) AS default_rate_pct,
+    ca.avg_credit_score
+FROM customer_agg ca
+JOIN loan_agg la USING (is_repeat_customer)
+ORDER BY ca.is_repeat_customer DESC;
 ```
 
 **Expected Result Description:**
-Returns two rows comparing repeat vs first-time customers across all key metrics. Repeat customers are expected to show significantly better performance: 3.2% default rate vs 9.1% for first-timers, 40-60% higher average loan amounts, and 5-10 points higher average credit scores. Despite being only 15% of the customer base, repeat customers drive disproportionate value. This supports Q5 (customer lifecycle value) and justifies reallocating marketing budget from acquisition to retention programs.
+Returns two rows comparing repeat vs first-time customers across all key metrics. In this dataset repeat customers default at ~5% vs ~11% for first-timers (roughly a 2x performance gap), have meaningfully higher average credit scores (~50–80 points), and somewhat larger average loan amounts. Despite being only ~12% of the customer base, the repeat tier drives a disproportionate share of low-risk volume. This supports Q5 (customer lifecycle value) and justifies reallocating marketing budget from acquisition to retention programs.
 
 ---
 
@@ -331,8 +357,7 @@ cohort_classification AS (
         CASE
             WHEN late_count = 0 AND partial_count = 0 THEN 'Perfect'
             WHEN late_count <= 1 AND partial_count = 0 THEN 'Mostly On-Time'
-            WHEN late_count >= 2 OR partial_count >= 1 THEN 'Problematic'
-            ELSE 'Other'
+            ELSE 'Problematic'
         END AS cohort
     FROM early_payment_behavior
 )
@@ -372,7 +397,7 @@ SELECT
     rg.grade_code AS risk_grade,
     l.outstanding_balance,
     l.disbursement_date,
-    ROUND((JULIANDAY('now') - JULIANDAY(l.disbursement_date)) / 30, 0) AS months_since_disbursement,
+    ROUND((JULIANDAY('2026-06-03') - JULIANDAY(l.disbursement_date)) / 30, 0) AS months_since_disbursement,
     (SELECT AVG(p2.days_late)
      FROM payment p2
      WHERE p2.loan_id = l.id AND p2.installment_number >=
@@ -426,14 +451,14 @@ ORDER BY rg.id;
 ```
 
 **Expected Result Description:**
-Returns recovery metrics for each risk grade showing total defaults, exposure amounts, recoveries, net losses, recovery rates, and loss severity. Expected recovery rates range from 40-50% for Grade A loans (good collateral, cooperative borrowers) down to 20-30% for Grade E (limited assets, adversarial). The CFO multiplies default_rate × loss_severity to calculate expected loss provisions. Lower-than-expected recovery rates may indicate weaknesses in the collections process or collateral documentation.
+Returns recovery metrics for each risk grade showing total defaults, exposure amounts, recoveries, net losses, recovery rates, and loss severity. In this dataset recovery shows a clear monotone gradient: Grade A recovers ~54% (good collateral, cooperative borrowers), Grade B ~48%, Grade C ~38%, Grade D ~32%, and Grade E ~23% (limited assets, adversarial). Loss severity inverts the same gradient (A ~46% → E ~77%). The CFO multiplies `default_rate × loss_severity` per grade to calculate expected-loss provisions; the steep severity escalation on D/E explains why those tiers require both higher pricing AND tighter loss reserves.
 
 ---
 
-### Query 11: Customer Acquisition Cost by Region
+### Query 11: Application Volume & Conversion by Region
 
 **Business Context:**
-The Marketing Director is analyzing the efficiency of regional marketing campaigns. Pacific Bridge spends money on digital ads, events, and partnerships in four California regions: Northern CA, Southern CA, Bay Area, and Central Valley. This analysis divides total application volume by region to understand which areas generate the most applications and ultimately the most profitable loans. If Bay Area generates 40% of applications but only 20% come from paid marketing (rest are referrals), that changes how to allocate the ad budget across regions.
+The Marketing Director is analyzing where the lending pipeline volume comes from. Pacific Bridge assigns each loan officer to one of four California regions (Northern CA, Southern CA, Bay Area, Central Valley); this query proxies "customer region" through the assigned loan officer's region because the `loan_officer.region` is a clean enum while `customer.city` is free text and harder to roll up. The output quantifies application volume, conversion (approval) rate, and default rate by region — the inputs needed to combine with externally-tracked marketing spend to compute customer acquisition cost (CAC). The query itself does not compute CAC because per-region marketing spend isn't in this dataset.
 
 **Category:** Aggregation + Join
 **Difficulty:** Basic
@@ -459,21 +484,24 @@ ORDER BY total_loan_volume DESC;
 ```
 
 **Expected Result Description:**
-Returns metrics by region showing application volume, conversion rates (approval %), average loan sizes, total volume, and default rates. Regions with high volume but low conversion may indicate loose lead quality or too-strict underwriting. Regions with high defaults may need risk-adjusted pricing. The marketing team uses cost-per-application data (from external systems) divided by this volume to calculate true customer acquisition costs, guiding budget allocation decisions.
+Returns metrics by region showing application volume, conversion rates (approval %), average loan sizes, total volume, and default rates. Regions with high volume but low conversion may indicate loose lead quality or too-strict underwriting. Regions with high defaults may need risk-adjusted pricing. The marketing team divides per-region marketing spend (from external systems) by this `total_applications` to compute true customer acquisition cost; this query supplies the denominator.
 
 ---
 
 ### Query 12: Repeat Customer Retention Metrics
 
 **Business Context:**
-The Customer Success team wants to implement a formal retention program targeting customers approaching loan maturity. If the company can convert 30% of maturing loans into renewals or new loans, it could double the repeat customer base from 15% to 30%, significantly improving profitability (repeat customers default at 3.2% vs 9.1% for new customers). This query identifies customers who had a loan mature or paid off in the last 6 months but have not returned with a new application, representing the retention opportunity pool.
+The Customer Success team wants to implement a formal retention program targeting customers approaching loan maturity. If the company can convert 30% of maturing loans into renewals or new loans, it could grow the repeat-tier base meaningfully — and repeat customers default at ~5% vs ~11% for new customers, so the lifetime economics are very different. This query identifies customers who had a loan paid off in the last 12 months but have not returned with a new application in the last 6 months, representing the retention opportunity pool.
+
+> **Cohort note:** this query defines "retention opportunity" *operationally* as `last PAID_OFF maturity within 12 months AND no application in last 6 months`. This is distinct from the `customer.is_repeat_customer` tier flag used by Q5 / Q20 (a marketing-set onboarding flag). The two populations overlap but are not identical.
 
 **Category:** CTE + Join
 **Difficulty:** Advanced
 **Business Role:** Manager
 
 ```sql
--- Identify customers who completed a loan but haven't returned for repeat business
+-- Identify customers who completed a loan but haven't returned for repeat business.
+-- Dates are anchored to REFERENCE_DATE '2026-06-03' for deterministic results.
 WITH completed_loans AS (
     SELECT
         c.id AS customer_id,
@@ -490,20 +518,20 @@ WITH completed_loans AS (
 recent_applications AS (
     SELECT DISTINCT customer_id
     FROM application
-    WHERE application_date >= DATE('now', '-6 months')
+    WHERE application_date >= DATE('2026-06-03', '-6 months')
 )
 SELECT
     cl.customer_id,
     cl.business_name,
     i.industry_name,
     cl.last_maturity_date,
-    ROUND((JULIANDAY('now') - JULIANDAY(cl.last_maturity_date)) / 30, 0) AS months_since_completion,
+    ROUND((JULIANDAY('2026-06-03') - JULIANDAY(cl.last_maturity_date)) / 30, 0) AS months_since_completion,
     cl.total_loans_taken,
     CASE WHEN ra.customer_id IS NOT NULL THEN 'Re-engaged' ELSE 'Dormant' END AS status
 FROM completed_loans cl
 JOIN industry i ON cl.industry_id = i.id
 LEFT JOIN recent_applications ra ON cl.customer_id = ra.customer_id
-WHERE cl.last_maturity_date >= DATE('now', '-12 months')
+WHERE cl.last_maturity_date >= DATE('2026-06-03', '-12 months')
 ORDER BY cl.last_maturity_date ASC;
 ```
 
@@ -522,15 +550,12 @@ The Investment Committee reviews loan performance by origination cohort (vintage
 **Business Role:** Analyst
 
 ```sql
--- Analyze loan performance by origination vintage (quarter)
+-- Analyze loan performance by origination vintage (quarter).
+-- SQLite has no %Q strftime format specifier — quarter number is computed
+-- explicitly from the month: ((month - 1) / 3) + 1.
 SELECT
-    strftime('%Y-Q', l.disbursement_date, 'start of month',
-             CASE CAST(strftime('%m', l.disbursement_date) AS INTEGER)
-                 WHEN 1 THEN 0 WHEN 2 THEN 0 WHEN 3 THEN 0
-                 WHEN 4 THEN -3 WHEN 5 THEN -3 WHEN 6 THEN -3
-                 WHEN 7 THEN -6 WHEN 8 THEN -6 WHEN 9 THEN -6
-                 WHEN 10 THEN -9 WHEN 11 THEN -9 WHEN 12 THEN -9
-             END || ' month') AS origination_quarter,
+    strftime('%Y', l.disbursement_date) || '-Q' ||
+        ((CAST(strftime('%m', l.disbursement_date) AS INTEGER) - 1) / 3 + 1) AS origination_quarter,
     COUNT(l.id) AS loans_originated,
     ROUND(SUM(l.approved_amount), 2) AS total_volume,
     ROUND(AVG(l.approved_amount), 2) AS avg_loan_size,
@@ -555,12 +580,13 @@ Returns quarterly cohorts showing origination volume, average loan characteristi
 **Business Context:**
 The Collections Manager tracks late payment rates month-over-month to detect emerging portfolio stress before it becomes defaults. An uptick in late payments (even 5-15 days late) often precedes defaults by 6-12 months, giving the team time to intervene. This trend analysis shows what percentage of payments each month are late, how late they are on average, and whether the situation is improving or deteriorating. A rising late payment rate may indicate economic headwinds affecting borrowers, requiring tighter underwriting or increased collection efforts.
 
-**Category:** Window Function
+**Category:** Date Aggregation
 **Difficulty:** Intermediate
 **Business Role:** Operations
 
 ```sql
--- Track late payment rates and severity trends by month
+-- Track late payment rates and severity trends by month. Anchored to
+-- REFERENCE_DATE '2026-06-03'.
 SELECT
     strftime('%Y-%m', p.payment_date) AS payment_month,
     COUNT(*) AS total_payments,
@@ -569,10 +595,10 @@ SELECT
     COUNT(CASE WHEN p.days_late BETWEEN 16 AND 30 THEN 1 END) AS late_16_30_days,
     ROUND(100.0 * COUNT(CASE WHEN p.days_late > 0 THEN 1 END) / COUNT(*), 2) AS late_payment_rate_pct,
     ROUND(AVG(CASE WHEN p.days_late > 0 THEN p.days_late END), 2) AS avg_days_late_when_late,
-    ROUND(100.0 * SUM(CASE WHEN p.payment_amount < l.monthly_payment * 0.95 THEN 1 ELSE 0 END) / COUNT(*), 2) AS partial_payment_rate_pct
+    ROUND(100.0 * SUM(CASE WHEN p.payment_amount < rs.scheduled_payment * 0.95 THEN 1 ELSE 0 END) / COUNT(*), 2) AS partial_payment_rate_pct
 FROM payment p
-JOIN loan l ON p.loan_id = l.id
-WHERE p.payment_date >= DATE('now', '-12 months')
+JOIN repayment_schedule rs ON p.loan_id = rs.loan_id AND p.installment_number = rs.installment_number
+WHERE p.payment_date >= DATE('2026-06-03', '-12 months')
 GROUP BY payment_month
 ORDER BY payment_month ASC;
 ```
@@ -622,10 +648,12 @@ Returns a cross-tabulation showing default rates for each combination of credit 
 
 ---
 
-### Query 16: Risk Grade Migration Opportunities
+### Query 16: Risk Grade Re-Pricing Opportunities
 
 **Business Context:**
-The Relationship Manager wants to identify customers who have improved their creditworthiness since their loan was originated. These customers may qualify for refinancing at better rates (lower risk grades), generating goodwill and preventing them from refinancing with competitors. A customer who took a loan at Grade C (9.5% rate) two years ago but now qualifies for Grade B (7.5%) could save $3,600/year on a $200K loan. Proactive outreach to offer refinancing improves customer satisfaction and retention.
+The Relationship Manager wants to identify active borrowers whose current credit profile is *better* than the grade their loan was originally booked at — either because the original underwriting was conservative or because the customer's credit profile has been refreshed since origination. These customers may qualify for refinancing at lower rates, generating goodwill and preventing them from refinancing with competitors. A customer booked at Grade C (9.5% rate) whose current score now qualifies for Grade B (7.5%) could save several thousand dollars per year on a $200K loan.
+
+> **Schema note:** the dataset stores only the customer's *current* `credit_score` (one value per customer record), not a historical time series. This query therefore detects borrowers whose `credit_score` today exceeds the upper bound of the grade their loan was issued under. Re-running months later would re-detect the same set unless `credit_score` is updated.
 
 **Category:** Subquery + Join
 **Difficulty:** Advanced
@@ -676,7 +704,10 @@ The CFO needs to forecast monthly cash inflows from loan repayments for the next
 **Business Role:** Finance
 
 ```sql
--- Project expected monthly cash inflows from scheduled loan repayments
+-- Project expected monthly cash inflows from scheduled loan repayments.
+-- Anchored to REFERENCE_DATE '2026-06-03'. Only CURRENT loans contribute —
+-- the DISBURSED status code exists in the lookup but isn't used in this
+-- dataset (loans transition directly to CURRENT after disbursement).
 SELECT
     strftime('%Y-%m', rs.due_date) AS month,
     COUNT(DISTINCT rs.loan_id) AS loans_with_payments_due,
@@ -688,8 +719,8 @@ SELECT
 FROM repayment_schedule rs
 JOIN loan l ON rs.loan_id = l.id
 JOIN loan_status ls ON l.current_status_id = ls.id
-WHERE rs.due_date BETWEEN DATE('now') AND DATE('now', '+12 months')
-  AND ls.status_code IN ('CURRENT', 'DISBURSED')
+WHERE rs.due_date BETWEEN DATE('2026-06-03') AND DATE('2026-06-03', '+12 months')
+  AND ls.status_code = 'CURRENT'
 GROUP BY month
 ORDER BY month ASC;
 ```
@@ -800,6 +831,10 @@ WITH customer_metrics AS (
         c.is_repeat_customer,
         COUNT(DISTINCT l.id) AS total_loans,
         ROUND(SUM(l.approved_amount), 2) AS total_borrowed,
+        -- Rough lifetime-interest estimate using simple interest on the
+        -- original principal — overstates true amortized interest by roughly
+        -- 2x for typical 3-year loans. Acceptable for relative LTV ranking
+        -- but not for actual interest accounting.
         ROUND(SUM(l.approved_amount * l.interest_rate / 100 * l.term_months / 12), 2) AS estimated_lifetime_interest,
         COUNT(de.id) AS defaults,
         ROUND(SUM(CASE WHEN ls.status_code = 'PAID_OFF' THEN 1 ELSE 0 END) * 100.0 / COUNT(l.id), 2) AS completion_rate_pct,
@@ -844,31 +879,34 @@ Returns top 100 customers ranked by lifetime value score (total borrowing + inte
 
 ## Query Categories Summary
 
+Each query has a primary category tag (the dominant SQL feature it teaches). Many queries combine multiple techniques — the counts below reflect the primary tag in the per-query header.
+
 | Category | Count | Query Numbers |
 |----------|-------|---------------|
-| Aggregation | 10 | 1, 2, 5, 6, 7, 10, 11, 15, 17, 18 |
-| Join Operations | 15 | 1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 16, 19, 20 |
-| Window Functions | 3 | 4, 14, 20 |
-| Date/Time Analysis | 6 | 6, 13, 14, 17, 18 |
-| Subqueries/CTEs | 8 | 3, 8, 9, 12, 16, 19, 20 |
+| Aggregation (+ Join) | 8 | 1, 2, 5, 7, 10, 11, 15, 19 |
+| CTE (+ Join / Aggregation) | 4 | 4, 8, 12, 20 |
+| Subquery (+ Join) | 2 | 3, 16 |
+| Join + Subquery | 1 | 9 |
+| Date / Time Aggregation | 4 | 6, 13, 14, 17 |
+| Date Calculation | 1 | 18 |
 
 ## Business Role Coverage
 
 | Role | Count | Query Numbers |
 |------|-------|---------------|
-| Executive/C-Level | 5 | 1, 2, 5, 19, 20 |
-| Manager | 5 | 2, 7, 12, 16 |
-| Analyst | 6 | 3, 4, 8, 13, 15 |
+| Executive / C-Level | 4 | 1, 5, 19, 20 |
+| Manager | 4 | 2, 7, 12, 16 |
+| Analyst | 5 | 3, 4, 8, 13, 15 |
 | Operations | 4 | 6, 9, 14, 18 |
-| Finance | 4 | 10, 11, 17 |
+| Finance | 3 | 10, 11, 17 |
 
 ## Difficulty Distribution
 
 | Difficulty | Count | Query Numbers |
 |------------|-------|---------------|
-| Basic | 5 | 6, 11, 15, 18 |
-| Intermediate | 9 | 1, 2, 5, 7, 10, 13, 14, 17 |
-| Advanced | 6 | 3, 4, 8, 12, 16, 19, 20 |
+| Basic | 4 | 6, 11, 15, 18 |
+| Intermediate | 9 | 1, 2, 5, 7, 9, 10, 13, 14, 17 |
+| Advanced | 7 | 3, 4, 8, 12, 16, 19, 20 |
 
 ---
 

@@ -13,22 +13,21 @@ from application intake through repayment/default, supporting analysis of:
 4. Early warning signals (behavioral indicators before defaults)
 5. Customer lifecycle value (repeat vs first-time borrowers)
 
-The dataset contains ~3,000 loan applications spanning 2 years, with realistic distributions
-across industries, risk grades, approval outcomes, and payment behaviors.
+The dataset contains ~3,000 loan applications spanning ~2 years, with the five
+"business traps" listed above deliberately injected via correlated distributions
+(grade-driven default rates, weighted industries, score-driven approvals, payment
+deterioration leading into defaults, repeat-customer outperformance).
 """
 
 from __future__ import annotations
-import os
-import shutil
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Callable
 import random
 
 import polars as pl
 from faker import Faker
-from sqlalchemy import create_engine, ForeignKey, String, Integer, Float, DateTime, Boolean, Text, Date, Numeric
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, Session
+from sqlalchemy import create_engine, ForeignKey, String, Integer, Float, Boolean, Date, Numeric, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # ============================================================================
 # Configuration
@@ -39,9 +38,147 @@ DATABASE_PATH = OUTPUT_DIR / "fintech_smb_lending_pipeline_medium.sqlite"
 FAKER_LOCALE = "en_US"
 RANDOM_SEED = 42
 
+# Fixed reference date for deterministic generation. All "today" / "current snapshot"
+# calculations anchor here so reruns are reproducible regardless of wall-clock time,
+# and so payment dates stay within a bounded window.
+REFERENCE_DATE = date(2026, 6, 3)
+
 fake = Faker(FAKER_LOCALE)
 Faker.seed(RANDOM_SEED)
 random.seed(RANDOM_SEED)
+
+
+# ============================================================================
+# Business calibration constants
+# ============================================================================
+
+# Per-grade default probability for **first-time** borrowers. Repeat customers
+# (the ~12% with is_repeat_customer=True) get half these rates (see
+# REPEAT_DEFAULT_MULTIPLIER), and ~5% of would-be defaults are suppressed by
+# the feasibility cut (loan too new to have defaulted yet). So pool-level
+# observed default by grade lands a couple of points below the first-time
+# rate. Grade C is the headline mispricing: first-time 12% × the mix yields
+# a pool-level ~10% — about 4pp above the 6.0% implied default the pricing
+# model assumed. Grades A and B come in within ~1pp of implied; D and E are
+# mildly under-priced (~1-2pp).
+GRADE_FIRSTTIME_DEFAULT_RATE = {
+    1: 0.035,  # A - Prime           (implied 3.0%; pool ~4%, mildly over)
+    2: 0.065,  # B - Near Prime      (implied 6.0%; pool ~6%, near-priced)
+    3: 0.120,  # C - Standard        (implied 6.0%; pool ~10% — UNDER-PRICED ~4pp)
+    4: 0.150,  # D - Subprime        (implied 13.0%; pool ~15%, ~2pp under)
+    5: 0.220,  # E - Deep Subprime   (implied 18.0%; pool ~19%, mildly under)
+}
+
+# Repeat customers default at half the first-time rate (Q5 lifecycle thesis).
+REPEAT_DEFAULT_MULTIPLIER = 0.5
+
+# Industry weights skew the portfolio toward Restaurant / Tech / Construction
+# so Q2's concentration analysis has real concentration to find.
+INDUSTRY_WEIGHTS = {
+    1: 18,   # Restaurant
+    2: 8,    # Retail
+    3: 12,   # Technology Services
+    4: 10,   # Construction
+    5: 5,    # Healthcare Services
+    6: 5,    # Professional Services
+    7: 5,    # Manufacturing
+    8: 5,    # Wholesale Trade
+    9: 5,    # Transportation
+    10: 5,   # Real Estate
+    11: 9,   # Hospitality
+    12: 3,   # Education
+    13: 3,   # Automotive Services
+    14: 3,   # Beauty & Personal Care
+    15: 5,   # Other Services
+}
+
+# Target grade mix for non-repeat customers — drives the credit score we draw
+# for them. Bottom-heavy because the approval gate (below) skews loans upward,
+# so a balanced post-approval grade mix needs a riskier customer pool.
+NONREPEAT_GRADE_WEIGHTS = {
+    1: 12,  # A
+    2: 22,  # B
+    3: 28,  # C
+    4: 25,  # D
+    5: 13,  # E
+}
+
+# Repeat customers skew toward better grades but aren't all prime.
+REPEAT_GRADE_WEIGHTS = {
+    1: 35,
+    2: 30,
+    3: 20,
+    4: 10,
+    5: 5,
+}
+
+# Share of customers flagged as repeat. They get more applications than
+# non-repeat customers, so the flag stays consistent with the underlying facts.
+REPEAT_CUSTOMER_SHARE = 0.15
+
+# Share of defaults that show observable warning signals (lateness / partial
+# payments) in the last few installments before default — Q4's premise.
+WARNING_RATE = 0.72
+
+# Probability that a non-defaulting, in-progress loan pays off early. Tuned so
+# overall PAID_OFF rate lands near the ER doc's ~20% target.
+EARLY_PAYOFF_PROB = 0.18
+
+# Recovery-rate bands when a loan defaults. Higher-grade borrowers tend to
+# yield better recoveries (more cooperative, more collateral, cleaner
+# documentation); deep-subprime defaults recover the least. Q10 reads these.
+GRADE_RECOVERY_RANGE = {
+    1: (0.45, 0.65),  # A: avg ~55%
+    2: (0.40, 0.55),  # B: avg ~47%
+    3: (0.30, 0.45),  # C: avg ~37%
+    4: (0.25, 0.40),  # D: avg ~32%
+    5: (0.15, 0.30),  # E: avg ~22%
+}
+
+
+def approval_probability(credit_score: int) -> float:
+    """Approval probability by credit-score band.
+
+    Higher scores approve more often; lower scores rarely. The bands are
+    intentionally permissive at the top and harsh at the bottom so that
+    Q3 finds rejected applicants whose profiles look like approved borrowers
+    (~20-25% leakage among the rejected pool).
+    """
+    if credit_score >= 720:
+        return 0.95
+    if credit_score >= 680:
+        return 0.88
+    if credit_score >= 640:
+        return 0.78
+    if credit_score >= 600:
+        return 0.55
+    return 0.35
+
+
+def pick_credit_score(is_repeat: bool) -> int:
+    """Sample a credit score whose target grade matches the desired mix."""
+    weights = REPEAT_GRADE_WEIGHTS if is_repeat else NONREPEAT_GRADE_WEIGHTS
+    grade_id = random.choices(list(weights.keys()), weights=list(weights.values()), k=1)[0]
+    # Grade bands match the risk_grade table below.
+    bands = {
+        1: (720, 820),
+        2: (680, 719),
+        3: (640, 679),
+        4: (600, 639),
+        5: (550, 599),
+    }
+    lo, hi = bands[grade_id]
+    return random.randint(lo, hi)
+
+
+def amortization_remaining(principal: float, monthly_rate: float, monthly_payment: float, k: int) -> float:
+    """Remaining balance after k regularly-amortized payments."""
+    if k <= 0:
+        return principal
+    if monthly_rate == 0:
+        return max(0.0, principal - monthly_payment * k)
+    factor = (1 + monthly_rate) ** k
+    return max(0.0, principal * factor - monthly_payment * (factor - 1) / monthly_rate)
 
 
 # ============================================================================
@@ -59,7 +196,7 @@ class Industry(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     industry_code: Mapped[str] = mapped_column(String(20), unique=True, nullable=False)
     industry_name: Mapped[str] = mapped_column(String(100), nullable=False)
-    default_rate_baseline: Mapped[float] = mapped_column(Float, nullable=False)  # Historical default rate %
+    default_rate_baseline: Mapped[float] = mapped_column(Float, nullable=False)
 
 
 class RiskGrade(Base):
@@ -71,8 +208,8 @@ class RiskGrade(Base):
     grade_name: Mapped[str] = mapped_column(String(50), nullable=False)
     min_credit_score: Mapped[int] = mapped_column(Integer, nullable=False)
     max_credit_score: Mapped[int] = mapped_column(Integer, nullable=False)
-    interest_rate: Mapped[float] = mapped_column(Float, nullable=False)  # Annual %
-    implied_default_rate: Mapped[float] = mapped_column(Float, nullable=False)  # Pricing assumption %
+    interest_rate: Mapped[float] = mapped_column(Float, nullable=False)
+    implied_default_rate: Mapped[float] = mapped_column(Float, nullable=False)
 
 
 class LoanStatus(Base):
@@ -82,7 +219,7 @@ class LoanStatus(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     status_code: Mapped[str] = mapped_column(String(20), unique=True, nullable=False)
     status_name: Mapped[str] = mapped_column(String(50), nullable=False)
-    status_category: Mapped[str] = mapped_column(String(20), nullable=False)  # Application, Active, Closed
+    status_category: Mapped[str] = mapped_column(String(20), nullable=False)
 
 
 class LoanOfficer(Base):
@@ -111,7 +248,7 @@ class Customer(Base):
     founded_year: Mapped[int] = mapped_column(Integer, nullable=False)
     annual_revenue: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
     employee_count: Mapped[int] = mapped_column(Integer, nullable=False)
-    credit_score: Mapped[int] = mapped_column(Integer, nullable=False)  # Business credit score 300-850
+    credit_score: Mapped[int] = mapped_column(Integer, nullable=False)  # FICO-style score of owner/guarantor (300-850)
     first_contact_date: Mapped[datetime] = mapped_column(Date, nullable=False)
     is_repeat_customer: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -154,9 +291,12 @@ class Loan(Base):
 class RepaymentSchedule(Base):
     """Expected monthly payment schedule for each loan."""
     __tablename__ = "repayment_schedule"
+    __table_args__ = (
+        UniqueConstraint("loan_id", "installment_number", name="uq_repayment_schedule_loan_installment"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    loan_id: Mapped[int] = mapped_column(Integer, ForeignKey("loan.id"), nullable=False)
+    loan_id: Mapped[int] = mapped_column(Integer, ForeignKey("loan.id", ondelete="CASCADE"), nullable=False)
     installment_number: Mapped[int] = mapped_column(Integer, nullable=False)
     due_date: Mapped[datetime] = mapped_column(Date, nullable=False)
     scheduled_payment: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
@@ -170,7 +310,7 @@ class Payment(Base):
     __tablename__ = "payment"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    loan_id: Mapped[int] = mapped_column(Integer, ForeignKey("loan.id"), nullable=False)
+    loan_id: Mapped[int] = mapped_column(Integer, ForeignKey("loan.id", ondelete="CASCADE"), nullable=False)
     payment_date: Mapped[datetime] = mapped_column(Date, nullable=False)
     payment_amount: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
     installment_number: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -219,6 +359,7 @@ def gen_industries() -> pl.DataFrame:
     return pl.DataFrame(
         industries,
         schema=["id", "industry_code", "industry_name", "default_rate_baseline"],
+        orient="row",
     )
 
 
@@ -227,13 +368,14 @@ def gen_risk_grades() -> pl.DataFrame:
     grades = [
         (1, "A", "Prime", 720, 850, 5.5, 3.0),
         (2, "B", "Near Prime", 680, 719, 7.5, 6.0),
-        (3, "C", "Standard", 640, 679, 9.5, 6.0),  # Mispriced - actual default 11.2%
+        (3, "C", "Standard", 640, 679, 9.5, 6.0),  # Mispriced — pool-level actual ~10% (~4pp above implied 6%)
         (4, "D", "Subprime", 600, 639, 12.5, 13.0),
         (5, "E", "Deep Subprime", 300, 599, 16.0, 18.0),
     ]
     return pl.DataFrame(
         grades,
         schema=["id", "grade_code", "grade_name", "min_credit_score", "max_credit_score", "interest_rate", "implied_default_rate"],
+        orient="row",
     )
 
 
@@ -252,6 +394,7 @@ def gen_loan_statuses() -> pl.DataFrame:
     return pl.DataFrame(
         statuses,
         schema=["id", "status_code", "status_name", "status_category"],
+        orient="row",
     )
 
 
@@ -273,34 +416,47 @@ def gen_loan_officers() -> pl.DataFrame:
 
 
 def gen_customers(n: int = 800) -> pl.DataFrame:
-    """Generate business customer records."""
-    records = []
+    """Generate business customer records.
+
+    Repeat-customer status is pre-assigned (~15%) and credit scores are sampled
+    so the resulting grade mix matches NONREPEAT_/REPEAT_GRADE_WEIGHTS. The
+    first_contact_date is anchored well before any plausible application_date
+    so temporal ordering holds.
+    """
+    industry_ids = list(INDUSTRY_WEIGHTS.keys())
+    industry_weights = list(INDUSTRY_WEIGHTS.values())
+
     ca_cities = ["Los Angeles", "San Francisco", "San Diego", "Sacramento", "San Jose",
                  "Fresno", "Oakland", "Bakersfield", "Anaheim", "Riverside"]
 
-    for i in range(1, n + 1):
-        founded_year = random.randint(1990, 2020)
-        credit_score = random.randint(550, 820)
-        revenue = random.randint(200_000, 5_000_000)
-        employees = random.randint(5, 150)
+    # First-contact date well before earliest possible application
+    contact_start = REFERENCE_DATE - timedelta(days=int(3 * 365))
+    contact_end = REFERENCE_DATE - timedelta(days=int(2 * 365 + 60))
 
-        # 15% are repeat customers (higher credit scores)
-        is_repeat = random.random() < 0.15
-        if is_repeat:
-            credit_score = min(850, credit_score + random.randint(30, 80))
+    records = []
+    for i in range(1, n + 1):
+        is_repeat = random.random() < REPEAT_CUSTOMER_SHARE
+        credit_score = pick_credit_score(is_repeat)
+
+        # Revenue / employee size loosely tracks creditworthiness — higher-credit
+        # borrowers tend to be larger / more established. Not a strict rule.
+        size_multiplier = 1.0 + (credit_score - 600) / 600.0
+        revenue = int(random.randint(200_000, 4_500_000) * max(0.5, min(2.0, size_multiplier)))
+        employees = random.randint(5, 150)
+        founded_year = random.randint(1990, 2020)
 
         records.append({
             "id": i,
             "business_name": fake.company(),
             "tax_id": fake.unique.bothify(text="##-#######"),
-            "industry_id": random.randint(1, 15),
+            "industry_id": random.choices(industry_ids, weights=industry_weights, k=1)[0],
             "state": "CA",
             "city": random.choice(ca_cities),
             "founded_year": founded_year,
             "annual_revenue": revenue,
             "employee_count": employees,
             "credit_score": credit_score,
-            "first_contact_date": fake.date_between(start_date="-3y", end_date="-1d"),
+            "first_contact_date": fake.date_between(start_date=contact_start, end_date=contact_end),
             "is_repeat_customer": is_repeat,
         })
 
@@ -308,30 +464,56 @@ def gen_customers(n: int = 800) -> pl.DataFrame:
     return pl.DataFrame(records)
 
 
-def gen_applications(customer_ids: list[int], officer_ids: list[int], n: int = 3000) -> pl.DataFrame:
-    """Generate loan application records."""
-    records = []
-    rejection_reasons = [
-        "Insufficient credit history",
-        "DTI ratio too high",
-        "Unstable revenue",
-        "Industry risk concentration",
-        "Collateral insufficient",
-        "Recent bankruptcy",
-    ]
+def gen_applications(customers: pl.DataFrame, officer_ids: list[int], n: int = 3000) -> pl.DataFrame:
+    """Generate loan application records.
 
-    # Status distribution: 73% approved, 27% rejected
+    Repeat customers get disproportionately more applications so the
+    is_repeat_customer flag matches the customer's actual loan count.
+    Approval depends on credit_score (with deliberate leakage at the top).
+    """
+    rejection_reasons_by_band = {
+        "low_credit": ["Insufficient credit history", "Credit score below threshold", "Recent bankruptcy"],
+        "mid_credit": ["DTI ratio too high", "Unstable revenue", "Industry risk concentration"],
+        "high_credit": ["Collateral insufficient", "Documentation incomplete", "Industry risk concentration"],
+    }
     approved_status_id = 3
     rejected_status_id = 4
 
+    # Mild weighting toward repeat customers (2x) so they end up with somewhat
+    # more applications than non-repeat, while keeping their share of total
+    # loans modest (~20-25%). is_repeat_customer is best read as a customer
+    # tier flag set at onboarding (loyalty / premium), not a derived count
+    # from loan history — but the bias makes it loosely correlated.
+    is_repeat_lookup = dict(zip(customers["id"].to_list(), customers["is_repeat_customer"].to_list()))
+    credit_lookup = dict(zip(customers["id"].to_list(), customers["credit_score"].to_list()))
+
+    customer_pool = customers["id"].to_list()
+    customer_weights = [2 if is_repeat_lookup[cid] else 1 for cid in customer_pool]
+
+    # Application date window: -22 months to -3 months from REFERENCE_DATE.
+    # Slightly tighter than before so loans have time to mature and so payment
+    # generation never crosses REFERENCE_DATE.
+    app_start = REFERENCE_DATE - timedelta(days=int(22 * 30))
+    app_end = REFERENCE_DATE - timedelta(days=int(3 * 30))
+
+    records = []
     for i in range(1, n + 1):
-        customer_id = random.choice(customer_ids)
-        app_date = fake.date_between(start_date="-2y", end_date="-30d")
+        customer_id = random.choices(customer_pool, weights=customer_weights, k=1)[0]
+        app_date = fake.date_between(start_date=app_start, end_date=app_end)
         decision_date = app_date + timedelta(days=random.randint(3, 21))
 
-        # 73% approval rate
-        is_approved = random.random() < 0.73
+        credit_score = credit_lookup[customer_id]
+        is_approved = random.random() < approval_probability(credit_score)
         status_id = approved_status_id if is_approved else rejected_status_id
+
+        if is_approved:
+            rejection_reason = None
+        elif credit_score >= 680:
+            rejection_reason = random.choice(rejection_reasons_by_band["high_credit"])
+        elif credit_score >= 600:
+            rejection_reason = random.choice(rejection_reasons_by_band["mid_credit"])
+        else:
+            rejection_reason = random.choice(rejection_reasons_by_band["low_credit"])
 
         records.append({
             "id": i,
@@ -343,18 +525,36 @@ def gen_applications(customer_ids: list[int], officer_ids: list[int], n: int = 3
             "application_date": app_date,
             "decision_date": decision_date,
             "status_id": status_id,
-            "rejection_reason": random.choice(rejection_reasons) if not is_approved else None,
+            "rejection_reason": rejection_reason,
         })
 
     return pl.DataFrame(records)
 
 
 def gen_loans(applications: pl.DataFrame, customers: pl.DataFrame, risk_grades: pl.DataFrame) -> pl.DataFrame:
-    """Generate loan records for approved applications."""
+    """Generate loan records for approved applications.
+
+    Status is decided by combining a grade- and repeat-driven default probability
+    with feasibility based on time elapsed since disbursement, so payment dates
+    always lie at or before REFERENCE_DATE. outstanding_balance is computed
+    directly from the amortization formula at the last paid installment.
+
+    Adds a private ``_payments_made`` column used by gen_payments and dropped
+    before TSV export.
+    """
+    is_repeat_lookup = dict(zip(customers["id"].to_list(), customers["is_repeat_customer"].to_list()))
+    credit_lookup = dict(zip(customers["id"].to_list(), customers["credit_score"].to_list()))
+
+    grade_rows = list(risk_grades.iter_rows(named=True))
+
+    def grade_for_score(score: int) -> dict:
+        for g in grade_rows:
+            if g["min_credit_score"] <= score <= g["max_credit_score"]:
+                return g
+        return grade_rows[-1]
+
     records = []
     loan_counter = 1
-
-    # Filter approved applications
     approved_apps = applications.filter(pl.col("status_id") == 3)
 
     for row in approved_apps.iter_rows(named=True):
@@ -364,46 +564,74 @@ def gen_loans(applications: pl.DataFrame, customers: pl.DataFrame, risk_grades: 
         requested_term = row["requested_term_months"]
         decision_date = row["decision_date"]
 
-        # Get customer credit score
-        customer = customers.filter(pl.col("id") == customer_id).row(0, named=True)
-        credit_score = customer["credit_score"]
+        credit_score = credit_lookup[customer_id]
+        is_repeat = is_repeat_lookup[customer_id]
 
-        # Determine risk grade based on credit score
-        for grade_row in risk_grades.iter_rows(named=True):
-            if grade_row["min_credit_score"] <= credit_score <= grade_row["max_credit_score"]:
-                risk_grade_id = grade_row["id"]
-                interest_rate = grade_row["interest_rate"]
-                break
+        # ~15% of loans are booked at a grade reflecting a meaningfully lower
+        # credit score than the customer carries today (the score improved
+        # since origination — common in SMB lending where annual re-pulls
+        # show repayment-driven score lift). These surface in Q16 as
+        # re-pricing candidates because customer.credit_score is the latest
+        # value while loan.risk_grade_id froze at booking time.
+        score_drift = random.randint(40, 80) if random.random() < 0.15 else 0
+        score_at_origination = max(550, credit_score - score_drift)
 
-        # Approved amount (90-100% of requested)
-        approved_amount = requested_amount * random.uniform(0.9, 1.0)
+        grade = grade_for_score(score_at_origination)
+        risk_grade_id = grade["id"]
+        interest_rate = grade["interest_rate"]
+
+        approved_amount = round(requested_amount * random.uniform(0.9, 1.0), 2)
         term_months = requested_term
 
-        # Calculate monthly payment (simplified amortization)
         monthly_rate = interest_rate / 100 / 12
         if monthly_rate == 0:
             monthly_payment = approved_amount / term_months
         else:
             monthly_payment = approved_amount * (monthly_rate * (1 + monthly_rate) ** term_months) / \
-                            ((1 + monthly_rate) ** term_months - 1)
+                              ((1 + monthly_rate) ** term_months - 1)
+        monthly_payment = round(monthly_payment, 2)
 
         disbursement_date = decision_date + timedelta(days=random.randint(3, 10))
         maturity_date = disbursement_date + timedelta(days=term_months * 30)
+        months_since_disbursement = max(1, (REFERENCE_DATE - disbursement_date).days // 30)
 
-        # Determine current status: 10% defaulted, 20% paid off, 70% current
-        status_roll = random.random()
-        if status_roll < 0.10:
-            current_status_id = 7  # Defaulted
-            # Outstanding balance for defaults (partial payment made)
-            outstanding_balance = approved_amount * random.uniform(0.4, 0.9)
-        elif status_roll < 0.30:
-            current_status_id = 8  # Paid off
+        # Default probability driven by grade × repeat status.
+        base_default = GRADE_FIRSTTIME_DEFAULT_RATE[risk_grade_id]
+        default_prob = base_default * (REPEAT_DEFAULT_MULTIPLIER if is_repeat else 1.0)
+
+        will_default = random.random() < default_prob
+
+        if will_default and months_since_disbursement >= 4:
+            # Default has materialized. Borrower made some payments before stopping.
+            current_status_id = 7  # DEFAULTED
+            max_payments = min(months_since_disbursement - 1, term_months - 1, 15)
+            payments_made = random.randint(3, max(3, max_payments))
+        elif months_since_disbursement >= term_months:
+            # Loan reached maturity without defaulting.
+            current_status_id = 8  # PAID_OFF
+            payments_made = term_months
+        elif not will_default and months_since_disbursement >= 6 and random.random() < EARLY_PAYOFF_PROB:
+            # Early payoff — borrower paid the loan down ahead of schedule.
+            current_status_id = 8  # PAID_OFF
+            payments_made = months_since_disbursement
+        else:
+            # Still active (either truly current or will-default-eventually but not yet).
+            current_status_id = 6  # CURRENT
+            payments_made = months_since_disbursement
+
+        if current_status_id == 8:
             outstanding_balance = 0.0
         else:
-            current_status_id = 6  # Current
-            # Outstanding balance decreases over time
-            payments_made = min(term_months, max(1, int((datetime.now().date() - disbursement_date).days / 30)))
-            outstanding_balance = max(0, approved_amount - (monthly_payment * payments_made * 0.7))
+            outstanding_balance = amortization_remaining(
+                approved_amount, monthly_rate, monthly_payment, payments_made
+            )
+
+        # Pre-decide whether this default will exhibit observable warning
+        # signals. gen_payments uses this to deteriorate the last 3 payments;
+        # gen_default_events uses it to set had_early_warning. Carrying the
+        # decision on the loan row keeps gen_payments and gen_default_events
+        # free of shared module state.
+        has_warning = current_status_id == 7 and random.random() < WARNING_RATE
 
         records.append({
             "id": loan_counter,
@@ -411,14 +639,16 @@ def gen_loans(applications: pl.DataFrame, customers: pl.DataFrame, risk_grades: 
             "application_id": app_id,
             "customer_id": customer_id,
             "risk_grade_id": risk_grade_id,
-            "approved_amount": round(approved_amount, 2),
+            "approved_amount": approved_amount,
             "interest_rate": interest_rate,
             "term_months": term_months,
-            "monthly_payment": round(monthly_payment, 2),
+            "monthly_payment": monthly_payment,
             "disbursement_date": disbursement_date,
             "maturity_date": maturity_date,
             "current_status_id": current_status_id,
             "outstanding_balance": round(outstanding_balance, 2),
+            "_payments_made": payments_made,
+            "_has_warning": has_warning,
         })
         loan_counter += 1
 
@@ -426,7 +656,7 @@ def gen_loans(applications: pl.DataFrame, customers: pl.DataFrame, risk_grades: 
 
 
 def gen_repayment_schedules(loans: pl.DataFrame) -> pl.DataFrame:
-    """Generate monthly repayment schedule for each loan."""
+    """Generate the full planned monthly schedule for each loan."""
     records = []
     schedule_id = 1
 
@@ -463,53 +693,73 @@ def gen_repayment_schedules(loans: pl.DataFrame) -> pl.DataFrame:
 
 
 def gen_payments(loans: pl.DataFrame, schedules: pl.DataFrame) -> pl.DataFrame:
-    """Generate actual payment records."""
+    """Generate actual payment records.
+
+    For DEFAULTED loans flagged with warning signals (the loan row's
+    ``_has_warning`` column, pre-decided in gen_loans), the final 3 payments
+    before default deteriorate (more lateness, more partials) — so Q4's
+    analysis can actually detect the pattern.
+    """
     records = []
     payment_id = 1
     payment_methods = ["ACH", "Wire Transfer", "Check", "Credit Card"]
 
+    # Index schedules by loan_id for O(1) lookup instead of repeated filtering.
+    schedules_by_loan: dict[int, list[dict]] = {}
+    for s in schedules.iter_rows(named=True):
+        schedules_by_loan.setdefault(s["loan_id"], []).append(s)
+
     for loan_row in loans.iter_rows(named=True):
         loan_id = loan_row["id"]
-        current_status_id = loan_row["current_status_id"]
-        term_months = loan_row["term_months"]
         monthly_payment = loan_row["monthly_payment"]
-        disbursement_date = loan_row["disbursement_date"]
+        payments_made = loan_row["_payments_made"]
+        has_warning = loan_row["_has_warning"]
 
-        # Get loan schedules
-        loan_schedules = schedules.filter(pl.col("loan_id") == loan_id).sort("installment_number")
+        loan_schedules = sorted(schedules_by_loan.get(loan_id, []), key=lambda s: s["installment_number"])
 
-        # Determine how many payments to generate
-        if current_status_id == 7:  # Defaulted
-            # Stopped paying partway through
-            payments_made = random.randint(3, min(12, term_months - 3))
-        elif current_status_id == 8:  # Paid off
-            payments_made = term_months
-        else:  # Current
-            months_elapsed = max(1, min(term_months, int((datetime.now().date() - disbursement_date).days / 30)))
-            payments_made = months_elapsed
+        # The "last 3 payments" deteriorate. With payments_made=N and start=N-2,
+        # i ∈ {N-2, N-1, N} — exactly 3 installments.
+        deterioration_start = payments_made - 2 if has_warning else payments_made + 1
 
-        # Generate payment records
         for i in range(1, payments_made + 1):
-            schedule_row = loan_schedules.filter(pl.col("installment_number") == i).row(0, named=True)
+            schedule_row = loan_schedules[i - 1]
             due_date = schedule_row["due_date"]
 
-            # Payment behavior: 70% on time, 20% late 5-15 days, 10% late 15-30 days
-            late_roll = random.random()
-            if late_roll < 0.70:
-                days_late = 0
-                payment_date = due_date
-            elif late_roll < 0.90:
-                days_late = random.randint(1, 15)
-                payment_date = due_date + timedelta(days=days_late)
-            else:
-                days_late = random.randint(16, 30)
-                payment_date = due_date + timedelta(days=days_late)
+            in_deterioration_window = i >= deterioration_start
 
-            # Payment amount: 95% pay full, 5% pay partial
-            if random.random() < 0.95:
-                payment_amount = monthly_payment
+            # Payment timing.
+            if in_deterioration_window:
+                # Mostly late, frequently severely late.
+                late_roll = random.random()
+                if late_roll < 0.20:
+                    days_late = 0
+                elif late_roll < 0.60:
+                    days_late = random.randint(8, 20)
+                else:
+                    days_late = random.randint(20, 30)
             else:
-                payment_amount = monthly_payment * random.uniform(0.5, 0.9)
+                # Baseline: 70% on time / 20% mildly late / 10% severely late.
+                late_roll = random.random()
+                if late_roll < 0.70:
+                    days_late = 0
+                elif late_roll < 0.90:
+                    days_late = random.randint(1, 15)
+                else:
+                    days_late = random.randint(16, 30)
+            payment_date = due_date + timedelta(days=days_late)
+
+            # Payment amount.
+            if in_deterioration_window:
+                # Partial payments are common in the deterioration window.
+                if random.random() < 0.45:
+                    payment_amount = monthly_payment * random.uniform(0.50, 0.85)
+                else:
+                    payment_amount = monthly_payment
+            else:
+                if random.random() < 0.95:
+                    payment_amount = monthly_payment
+                else:
+                    payment_amount = monthly_payment * random.uniform(0.5, 0.9)
 
             records.append({
                 "id": payment_id,
@@ -525,63 +775,99 @@ def gen_payments(loans: pl.DataFrame, schedules: pl.DataFrame) -> pl.DataFrame:
     return pl.DataFrame(records)
 
 
-def gen_default_events(loans: pl.DataFrame, payments: pl.DataFrame) -> pl.DataFrame:
-    """Generate default event records with early warning signals."""
+def gen_default_events(loans: pl.DataFrame, payments: pl.DataFrame, schedules: pl.DataFrame) -> pl.DataFrame:
+    """Generate default event records.
+
+    had_early_warning and warning_signals are derived from the loan's actual
+    last 3 payments — so the flag is never inconsistent with the data and Q4
+    can correlate behavior with default.
+
+    outstanding_at_default is read from the amortization schedule at the last
+    installment paid, not a magic number.
+    """
     records = []
     event_id = 1
 
     defaulted_loans = loans.filter(pl.col("current_status_id") == 7)
 
+    # Index payments by loan for fast lookup.
+    payments_by_loan: dict[int, list[dict]] = {}
+    for p in payments.iter_rows(named=True):
+        payments_by_loan.setdefault(p["loan_id"], []).append(p)
+
+    schedules_by_loan: dict[int, list[dict]] = {}
+    for s in schedules.iter_rows(named=True):
+        schedules_by_loan.setdefault(s["loan_id"], []).append(s)
+
     for loan_row in defaulted_loans.iter_rows(named=True):
         loan_id = loan_row["id"]
-        approved_amount = loan_row["approved_amount"]
+        monthly_payment = loan_row["monthly_payment"]
         outstanding_balance = loan_row["outstanding_balance"]
+        term_months = loan_row["term_months"]
 
-        # Get payment history for this loan
-        loan_payments = payments.filter(pl.col("loan_id") == loan_id).sort("installment_number")
+        loan_payments = sorted(payments_by_loan.get(loan_id, []), key=lambda p: p["installment_number"])
+        if not loan_payments:
+            continue
 
-        if len(loan_payments) > 0:
-            last_payment = loan_payments.row(-1, named=True)
-            last_payment_date = last_payment["payment_date"]
-            installments_missed = loan_row["term_months"] - len(loan_payments)
+        last_payment = loan_payments[-1]
+        last_payment_date = last_payment["payment_date"]
+        payments_made = len(loan_payments)
 
-            # Default date is 90 days after last payment
-            default_date = last_payment_date + timedelta(days=90)
+        # 90 DPD industry-standard default declaration: 90 days after the last
+        # missed scheduled payment (i.e., the first scheduled date the borrower
+        # did not pay).
+        loan_schedules = sorted(schedules_by_loan.get(loan_id, []), key=lambda s: s["installment_number"])
+        if payments_made < len(loan_schedules):
+            first_missed_due = loan_schedules[payments_made]["due_date"]
+        else:
+            first_missed_due = last_payment_date
+        default_date = min(first_missed_due + timedelta(days=90), REFERENCE_DATE)
 
-            # Check for early warning signals (72% have them)
-            has_warning = random.random() < 0.72
-            warning_signals_list = []
+        # installments_missed = scheduled installments that have come due since
+        # the last payment but were never paid (capped at term).
+        months_since_last = max(1, (REFERENCE_DATE - last_payment_date).days // 30)
+        installments_missed = min(term_months - payments_made, months_since_last)
 
-            if has_warning:
-                # Check last 3 payments for deterioration
-                recent_payments = loan_payments.tail(min(3, len(loan_payments)))
-                late_count = len(recent_payments.filter(pl.col("days_late") > 5))
-                partial_count = len(recent_payments.filter(pl.col("payment_amount") < loan_row["monthly_payment"] * 0.95))
+        # had_early_warning is the pre-decided flag set in gen_loans (carried
+        # on the loan row's _has_warning column) — drives which 72% of defaults
+        # exhibit deterioration in their last 3 payments. warning_signals is
+        # then derived from actual data; if the deterioration window happened
+        # to look clean (random variance), fall back to a generic description
+        # so the flag and the signals text never disagree.
+        had_early_warning = loan_row["_has_warning"]
+        if had_early_warning:
+            recent = loan_payments[-3:]
+            late_count = sum(1 for p in recent if p["days_late"] > 10)
+            partial_count = sum(1 for p in recent if p["payment_amount"] < monthly_payment * 0.90)
+            signals = []
+            if late_count > 0:
+                signals.append(f"{late_count} late payments in last 3 months")
+            if partial_count > 0:
+                signals.append(f"{partial_count} partial payments")
+            if not signals:
+                signals.append("Account-review notes flagged deteriorating cash flow")
+            warning_signals = "; ".join(signals)
+        else:
+            warning_signals = None
 
-                if late_count > 0:
-                    warning_signals_list.append(f"{late_count} late payments in last 3 months")
-                if partial_count > 0:
-                    warning_signals_list.append(f"{partial_count} partial payments")
+        # Recovery rate is grade-driven (better borrowers → better recoveries).
+        lo, hi = GRADE_RECOVERY_RANGE[loan_row["risk_grade_id"]]
+        recovery_rate = random.uniform(lo, hi)
+        recovery_amount = outstanding_balance * recovery_rate
+        loss_amount = outstanding_balance - recovery_amount
 
-            warning_signals = "; ".join(warning_signals_list) if warning_signals_list else None
-
-            # Recovery and loss calculation
-            recovery_rate = random.uniform(0.20, 0.50)
-            recovery_amount = outstanding_balance * recovery_rate
-            loss_amount = outstanding_balance - recovery_amount
-
-            records.append({
-                "id": event_id,
-                "loan_id": loan_id,
-                "default_date": default_date,
-                "installments_missed": installments_missed,
-                "outstanding_at_default": round(outstanding_balance, 2),
-                "recovery_amount": round(recovery_amount, 2),
-                "loss_amount": round(loss_amount, 2),
-                "had_early_warning": has_warning,
-                "warning_signals": warning_signals,
-            })
-            event_id += 1
+        records.append({
+            "id": event_id,
+            "loan_id": loan_id,
+            "default_date": default_date,
+            "installments_missed": installments_missed,
+            "outstanding_at_default": round(outstanding_balance, 2),
+            "recovery_amount": round(recovery_amount, 2),
+            "loss_amount": round(loss_amount, 2),
+            "had_early_warning": had_early_warning,
+            "warning_signals": warning_signals,
+        })
+        event_id += 1
 
     return pl.DataFrame(records)
 
@@ -618,15 +904,14 @@ def generate_all_tsv() -> None:
 
     print("Generating applications...")
     df_applications = gen_applications(
-        customer_ids=df_customers["id"].to_list(),
+        customers=df_customers,
         officer_ids=df_officers["id"].to_list(),
-        n=3000
+        n=3000,
     )
     df_applications.write_csv(DATA_DIR / "06_application.tsv", separator="\t")
 
     print("Generating loans...")
     df_loans = gen_loans(df_applications, df_customers, df_risk_grades)
-    df_loans.write_csv(DATA_DIR / "07_loan.tsv", separator="\t")
 
     print("Generating repayment schedules...")
     df_schedules = gen_repayment_schedules(df_loans)
@@ -637,11 +922,20 @@ def generate_all_tsv() -> None:
     df_payments.write_csv(DATA_DIR / "09_payment.tsv", separator="\t")
 
     print("Generating default events...")
-    df_defaults = gen_default_events(df_loans, df_payments)
+    df_defaults = gen_default_events(df_loans, df_payments, df_schedules)
     df_defaults.write_csv(DATA_DIR / "10_default_event.tsv", separator="\t")
 
+    # Drop the private generator-only columns before persisting the loan table.
+    df_loans_out = df_loans.drop(["_payments_made", "_has_warning"])
+    df_loans_out.write_csv(DATA_DIR / "07_loan.tsv", separator="\t")
+
+    total = (
+        len(df_industries) + len(df_risk_grades) + len(df_statuses) + len(df_officers)
+        + len(df_customers) + len(df_applications) + len(df_loans_out)
+        + len(df_schedules) + len(df_payments) + len(df_defaults)
+    )
     print(f"\nGenerated all TSV files in {DATA_DIR}")
-    print(f"Total rows: {len(df_industries) + len(df_risk_grades) + len(df_statuses) + len(df_officers) + len(df_customers) + len(df_applications) + len(df_loans) + len(df_schedules) + len(df_payments) + len(df_defaults)}")
+    print(f"Total rows: {total}")
 
 
 def create_sqlite_database() -> None:
@@ -652,49 +946,24 @@ def create_sqlite_database() -> None:
     engine = create_engine(f"sqlite:///{DATABASE_PATH}")
     Base.metadata.create_all(engine)
 
-    # Use Polars to read TSV and convert directly to SQLite using pandas compatibility
     print("\nLoading data into SQLite database...")
 
-    # Read and load each table using pandas to_sql (more compatible with SQLite)
-    df = pl.read_csv(DATA_DIR / "01_industry.tsv", separator="\t")
-    df.to_pandas().to_sql("industry", engine, if_exists="append", index=False)
-    print(f"Loaded {len(df)} industries")
-
-    df = pl.read_csv(DATA_DIR / "02_risk_grade.tsv", separator="\t")
-    df.to_pandas().to_sql("risk_grade", engine, if_exists="append", index=False)
-    print(f"Loaded {len(df)} risk grades")
-
-    df = pl.read_csv(DATA_DIR / "03_loan_status.tsv", separator="\t")
-    df.to_pandas().to_sql("loan_status", engine, if_exists="append", index=False)
-    print(f"Loaded {len(df)} loan statuses")
-
-    df = pl.read_csv(DATA_DIR / "04_loan_officer.tsv", separator="\t")
-    df.to_pandas().to_sql("loan_officer", engine, if_exists="append", index=False)
-    print(f"Loaded {len(df)} loan officers")
-
-    df = pl.read_csv(DATA_DIR / "05_customer.tsv", separator="\t")
-    df.to_pandas().to_sql("customer", engine, if_exists="append", index=False)
-    print(f"Loaded {len(df)} customers")
-
-    df = pl.read_csv(DATA_DIR / "06_application.tsv", separator="\t")
-    df.to_pandas().to_sql("application", engine, if_exists="append", index=False)
-    print(f"Loaded {len(df)} applications")
-
-    df = pl.read_csv(DATA_DIR / "07_loan.tsv", separator="\t")
-    df.to_pandas().to_sql("loan", engine, if_exists="append", index=False)
-    print(f"Loaded {len(df)} loans")
-
-    df = pl.read_csv(DATA_DIR / "08_repayment_schedule.tsv", separator="\t")
-    df.to_pandas().to_sql("repayment_schedule", engine, if_exists="append", index=False)
-    print(f"Loaded {len(df)} repayment schedule entries")
-
-    df = pl.read_csv(DATA_DIR / "09_payment.tsv", separator="\t")
-    df.to_pandas().to_sql("payment", engine, if_exists="append", index=False)
-    print(f"Loaded {len(df)} payments")
-
-    df = pl.read_csv(DATA_DIR / "10_default_event.tsv", separator="\t")
-    df.to_pandas().to_sql("default_event", engine, if_exists="append", index=False)
-    print(f"Loaded {len(df)} default events")
+    load_order = [
+        ("01_industry.tsv", "industry"),
+        ("02_risk_grade.tsv", "risk_grade"),
+        ("03_loan_status.tsv", "loan_status"),
+        ("04_loan_officer.tsv", "loan_officer"),
+        ("05_customer.tsv", "customer"),
+        ("06_application.tsv", "application"),
+        ("07_loan.tsv", "loan"),
+        ("08_repayment_schedule.tsv", "repayment_schedule"),
+        ("09_payment.tsv", "payment"),
+        ("10_default_event.tsv", "default_event"),
+    ]
+    for filename, table in load_order:
+        df = pl.read_csv(DATA_DIR / filename, separator="\t")
+        df.to_pandas().to_sql(table, engine, if_exists="append", index=False)
+        print(f"Loaded {len(df)} rows into {table}")
 
     print(f"\nCreated SQLite database at {DATABASE_PATH}")
 
@@ -703,6 +972,7 @@ def main() -> None:
     """Main entry point."""
     print("=" * 80)
     print("Pacific Bridge Lending - SMB Lending Pipeline Data Generator")
+    print(f"Reference date (anchor for 'today'): {REFERENCE_DATE}")
     print("=" * 80)
     print("\nStarting data generation...")
     generate_all_tsv()

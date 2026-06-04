@@ -2,12 +2,14 @@
 
 ## Business Context
 
-Pacific Bridge Lending is a California-based mid-sized fintech company specializing in small-to-medium business loans. This dataset models their complete lending pipeline from initial application through disbursement, repayment, and potential default. The data supports comprehensive analysis of five critical business problems: (1) risk pricing alignment between risk grades and actual default rates, (2) portfolio concentration risk across industries, (3) approval leakage where good customers are falsely rejected, (4) early warning signals that predict defaults before they occur, and (5) customer lifecycle value comparing repeat versus first-time borrowers. The dataset covers approximately 2 years of operations with realistic distributions across California markets, industries, and risk tiers.
+Pacific Bridge Lending is a California-based mid-sized fintech company specializing in small-to-medium business loans. This dataset models their complete lending pipeline from initial application through disbursement, repayment, and potential default. The data supports comprehensive analysis of five critical business problems: (1) risk pricing alignment between risk grades and actual default rates, (2) portfolio concentration risk across industries, (3) approval leakage where good customers are falsely rejected, (4) early warning signals that predict defaults before they occur, and (5) customer lifecycle value comparing repeat versus first-time borrowers. The dataset covers approximately 22 months of application activity (anchored to a fixed reference date of **2026-06-03**) with realistic, correlated distributions across California markets, industries, and risk tiers.
+
+> **Reference date:** all "today" / "current snapshot" semantics in this dataset are anchored to `REFERENCE_DATE = 2026-06-03`. The generator uses this constant (not wall-clock time) so reruns are deterministic and payment dates never extend meaningfully beyond it. SQL queries that compare against "now" use a literal `'2026-06-03'` instead of `DATE('now')` for the same reason.
 
 ## Complexity Level: Medium
 
 - **Tables:** 10 tables
-- **Total Records:** ~52,500 rows
+- **Total Records:** ~110,000 rows
 - **Relationships:** 12 foreign key relationships (9 one-to-many, 0 many-to-many, plus 3 enum/lookup references)
 
 ---
@@ -16,17 +18,17 @@ Pacific Bridge Lending is a California-based mid-sized fintech company specializ
 
 ```mermaid
 erDiagram
-    industry ||--o{ customer : "classifies"
-    customer ||--o{ application : "submits"
-    customer ||--o{ loan : "receives"
-    loan_officer ||--o{ application : "handles"
-    loan_status ||--o{ application : "tracks"
-    loan_status ||--o{ loan : "tracks"
-    risk_grade ||--o{ loan : "assigns"
-    application ||--|| loan : "approved as"
-    loan ||--o{ repayment_schedule : "has"
-    loan ||--o{ payment : "receives"
-    loan ||--o| default_event : "may have"
+    industry ||--o{ customer : classifies
+    customer ||--o{ application : submits
+    customer ||--o{ loan : receives
+    loan_officer ||--o{ application : handles
+    loan_status ||--o{ application : tracks
+    loan_status ||--o{ loan : tracks
+    risk_grade ||--o{ loan : assigns
+    application ||--o| loan : yields
+    loan ||--o{ repayment_schedule : has
+    loan ||--o{ payment : receives
+    loan ||--o| default_event : incurs
 
     industry {
         int id PK
@@ -93,7 +95,7 @@ erDiagram
     loan {
         int id PK
         string loan_number UK
-        int application_id FK UK
+        int application_id FK
         int customer_id FK
         int risk_grade_id FK
         decimal approved_amount
@@ -129,7 +131,7 @@ erDiagram
 
     default_event {
         int id PK
-        int loan_id FK UK
+        int loan_id FK
         date default_date
         int installments_missed
         decimal outstanding_at_default
@@ -172,6 +174,8 @@ erDiagram
 
 **Description:** Risk grade tiers (A through E) used for loan pricing and credit assessment. Each grade has a credit score range, assigned interest rate, and implied default rate used in pricing calculations. Critical for analyzing risk pricing misalignment (Q1).
 
+> **Simplification:** real SMB risk grading combines DSCR, time in business, annual revenue, and industry alongside credit score. This dataset reduces it to a single credit-score band per grade for didactic clarity. Real-world pricing models would not collapse to this.
+
 | Column | Type | Constraints | Description |
 |--------|------|-------------|-------------|
 | id | INTEGER | PK, AUTO_INCREMENT | Primary key |
@@ -192,13 +196,17 @@ erDiagram
 | 2 | B | Near Prime | 680 | 719 | 7.5 | 6.0 |
 | 3 | C | Standard | 640 | 679 | 9.5 | 6.0 |
 
-**Note:** Grade C is intentionally mispriced (implied default 6.0%, actual ~11.2%) to support Q1 analysis.
+**Note:** Grade C is intentionally mispriced (implied default 6.0%, actual ~10%) to support Q1 analysis. Grades A and B come in within ~1pp of their implied rates; Grade D is ~2pp above implied; Grade E is within ~1pp. Grade C is the standout — a clear ~4pp underpricing gap on the largest tier of the portfolio.
 
 ---
 
 ### 3. loan_status
 
 **Description:** Lifecycle status codes for loan applications and active loans. Organized into three categories: Application (pending review, approved, rejected), Active (disbursed, current), and Closed (defaulted, paid off).
+
+> **Object-scope constraint (not enforced by DDL — analysts must remember):** the `application.status_id` column may reference only rows where `status_category='Application'` (codes 1–4); the `loan.current_status_id` column may reference only rows where `status_category` IN ('Active','Closed') (codes 5–8). The lookup table is shared between the two entities to keep the schema small, but the codes are partitioned by domain.
+
+> **Codes present in the data:** the generator only emits codes 3 (APPROVED), 4 (REJECTED), 6 (CURRENT), 7 (DEFAULTED), and 8 (PAID_OFF). Codes 1 (PENDING), 2 (UNDER_REVIEW), and 5 (DISBURSED) exist in the lookup table for completeness but no fact row points to them in this dataset.
 
 | Column | Type | Constraints | Description |
 |--------|------|-------------|-------------|
@@ -260,9 +268,9 @@ erDiagram
 | founded_year | INTEGER | NOT NULL | Year business was founded |
 | annual_revenue | NUMERIC(12,2) | NOT NULL | Annual revenue in USD |
 | employee_count | INTEGER | NOT NULL | Number of employees |
-| credit_score | INTEGER | NOT NULL | Business credit score (300-850) |
-| first_contact_date | DATE | NOT NULL | Date of first interaction with Pacific Bridge |
-| is_repeat_customer | BOOLEAN | DEFAULT FALSE | True if customer has multiple loans |
+| credit_score | INTEGER | NOT NULL | FICO-style credit score of owner/personal-guarantor (range 300–850; SMB loans of this size typically underwrite to the principal's personal credit, not Paydex/Intelliscore) |
+| first_contact_date | DATE | NOT NULL | Date of first interaction with Pacific Bridge; always at least ~60 days before any application_date for this customer |
+| is_repeat_customer | BOOLEAN | DEFAULT FALSE | Marketing/loyalty tier flag set at customer onboarding (target ~15%). Repeat-flagged customers receive a credit-score boost, slightly more applications, and roughly half the per-grade default rate. **Note:** this is a tier flag, not a derived count — under this dataset's volume most customers have multiple loans, so the flag is *correlated with* but not *defined by* loan count. |
 
 **Foreign Keys:**
 - `industry_id` → `industry.id` (ON DELETE RESTRICT)
@@ -324,8 +332,8 @@ erDiagram
 | monthly_payment | NUMERIC(10,2) | NOT NULL | Required monthly payment amount |
 | disbursement_date | DATE | NOT NULL | Date funds were disbursed |
 | maturity_date | DATE | NOT NULL | Expected final payment date |
-| current_status_id | INTEGER | FK → loan_status.id | Current loan status |
-| outstanding_balance | NUMERIC(12,2) | NOT NULL | Remaining principal balance |
+| current_status_id | INTEGER | FK → loan_status.id | Current loan status (one of CURRENT / DEFAULTED / PAID_OFF in this dataset) |
+| outstanding_balance | NUMERIC(12,2) | NOT NULL | Remaining principal balance **as of REFERENCE_DATE (2026-06-03)**. Computed directly from the standard amortization formula using the number of installments paid as of that snapshot. Zero for PAID_OFF loans. |
 
 **Foreign Keys:**
 - `application_id` → `application.id` (ON DELETE RESTRICT)
@@ -404,8 +412,8 @@ erDiagram
 |--------|------|-------------|-------------|
 | id | INTEGER | PK, AUTO_INCREMENT | Primary key |
 | loan_id | INTEGER | FK → loan.id, UNIQUE | Defaulted loan (1:1 relationship) |
-| default_date | DATE | NOT NULL | Date default was declared (90 days past due) |
-| installments_missed | INTEGER | NOT NULL | Number of payments never made |
+| default_date | DATE | NOT NULL | Date default was declared (90 days past the first missed scheduled payment, capped at REFERENCE_DATE) |
+| installments_missed | INTEGER | NOT NULL | Number of scheduled installments that came due since the borrower's last payment and were never paid (capped at the remaining loan term) |
 | outstanding_at_default | NUMERIC(12,2) | NOT NULL | Principal balance at default |
 | recovery_amount | NUMERIC(12,2) | DEFAULT 0.00 | Amount recovered through collections |
 | loss_amount | NUMERIC(12,2) | NOT NULL | Net loss after recovery |
@@ -429,11 +437,12 @@ erDiagram
 ### Business Logic Constraints
 
 1. **Temporal Ordering:**
+   - `customer.first_contact_date` < `application.application_date` (first contact is at least ~60 days before any application)
    - `application.application_date` < `application.decision_date`
    - `application.decision_date` < `loan.disbursement_date` (for approved applications)
    - `loan.disbursement_date` < `loan.maturity_date`
    - `repayment_schedule.due_date` follows monthly cadence from `loan.disbursement_date`
-   - `payment.payment_date` >= `repayment_schedule.due_date` (may be late)
+   - `payment.payment_date` >= `repayment_schedule.due_date` (may be late by up to ~30 days) and is always at or before `REFERENCE_DATE` (modulo small lateness rounding)
 
 2. **Referential Integrity:**
    - All applications must reference existing customers, loan officers, and statuses
@@ -441,35 +450,38 @@ erDiagram
    - Each loan has exactly one application (application_id is unique in loan table)
    - Defaulted loans (current_status_id = 7) must have a corresponding default_event record
    - Payment installment_number must match valid repayment_schedule entries
+   - The `loan_status` lookup is partitioned by `status_category`: codes 1–4 apply only to `application.status_id`; codes 5–8 apply only to `loan.current_status_id`. The DDL does not enforce this — it is a documented analyst-side invariant.
 
 3. **Value Ranges:**
-   - Credit scores: 300-850
+   - Credit scores: 300-850 (FICO-style scale for the personal guarantor)
    - Requested amounts: $50,000 - $500,000 (in $1,000 increments)
    - Loan terms: 12, 24, 36, 48, or 60 months only
-   - Interest rates: 5.5% - 16.0% (based on risk grade)
-   - Days late: 0-30 days (longer lateness triggers default)
+   - Interest rates: 5.5% - 16.0% (one rate per risk grade — simplification; real underwriting adds ±50bp around the grade rate)
+   - Days late: 0-30 days. Industry standard for default declaration is 90 days past due (DPD); the dataset declares default 90 days after the first missed scheduled payment.
 
 4. **Computed Fields:**
-   - `loan.monthly_payment` = calculated using amortization formula
+   - `loan.monthly_payment` = calculated using the standard amortization formula
    - `repayment_schedule.principal_portion` + `interest_portion` = `scheduled_payment`
    - `default_event.loss_amount` = `outstanding_at_default` - `recovery_amount`
-   - `loan.outstanding_balance` = original amount minus sum of principal payments received
+   - `loan.outstanding_balance` = amortized remaining balance after the number of installments paid as of `REFERENCE_DATE` (closed-form, not iterated). Zero for PAID_OFF loans.
 
-5. **Distribution Rules:**
-   - 73% of applications are approved, 27% rejected
-   - 10% of loans default, 20% paid off early, 70% remain current
-   - 15% of customers are repeat customers (higher credit scores)
-   - 72% of defaults have early warning signals
-   - 70% of payments are on time, 20% late 1-15 days, 10% late 16-30 days
-   - Industry distribution: Restaurants 18%, Technology 12%, Construction 10%, others distributed
-   - Risk grade distribution: A: 20%, B: 30%, C: 25%, D: 20%, E: 5%
+5. **Distribution Rules (observed in generated data):**
+   - **Application outcomes:** ~74% approved, ~26% rejected (approval gated on credit score, with deliberate leakage at the top)
+   - **Loan lifecycle states:** ~9% defaulted, ~20% paid off (matured or early-payoff), ~70% current
+   - **Repeat-customer tier flag:** ~12% of customers (target 15%, drawn stochastically)
+   - **Early-warning rate among defaults:** ~70% — pre-decided per default (`WARNING_RATE = 0.72`), then forced into the last 3 payments' behavior
+   - **Payment timeliness (overall):** ~70% on time, ~20% late 1-15 days, ~10% late 16-30 days
+   - **Industry distribution (applications):** Restaurants ~18%, Construction ~12%, Technology ~10%, Hospitality ~9%, all others 3-8%
+   - **Risk grade distribution (loans, after approval gate):** A ~20%, B ~25%, C ~28%, D ~18%, E ~9%
+   - **Grade drift at origination:** ~15% of loans are booked at a grade below the one the customer's *current* credit score would imply (the score has improved since origination) — these surface in Q16 as re-pricing candidates.
 
-6. **Business Problem Embeddings:**
-   - **Q1 Risk Pricing:** Grade C interest_rate set at 9.5% (implied default 6.0%) but actual defaults ~11.2%
-   - **Q2 Portfolio Concentration:** Restaurant industry overrepresented in disbursed loans
-   - **Q3 Approval Leakage:** ~23% of rejected applications have credit profiles similar to approved customers
-   - **Q4 Early Warning:** 72% of defaults show late/partial payment patterns 3+ months before default
-   - **Q5 Lifecycle Value:** Repeat customers (15%) have 3.2% default rate vs 9.1% for first-time customers
+6. **Business Problem Embeddings (verified via post-generation SQL):**
+   - **Q1 Risk Pricing:** Grade C interest_rate 9.5% with implied default 6.0%; actual default ~10% — a ~4pp underpricing gap on the largest tier. Grades A and B land within ~1pp of implied; D is ~2pp under; E is within ~1pp.
+   - **Q2 Portfolio Concentration:** Restaurant industry is ~18% of applications and ~18% of outstanding balance; combined with Hospitality (~9%) the cyclical hospitality+food cluster is ~27% of the portfolio — material concentration.
+   - **Q3 Approval Leakage:** ~18-23% of rejected applications fall inside the credit-score band of approved borrowers (≥ avg approved score − 30) — false negatives in the underwriting funnel.
+   - **Q4 Early Warning:** ~70% of defaults show measurably worse payment behavior in the last 3 installments before default (avg ~12.5 days late and ~90% of scheduled paid, vs ~4 days and ~98.5% for non-defaulted loans).
+   - **Q5 Lifecycle Value:** Repeat-tier customers default at ~5% vs ~11% for first-time — roughly a 2x performance gap.
+   - **Q10 Recovery Severity:** Default recovery rates form a clear gradient by risk grade — Grade A ~54%, B ~48%, C ~38%, D ~32%, E ~23% — so the CFO's expected-loss provisioning has real grade differentiation to work with.
 
 ### Faker Strategies
 
@@ -484,7 +496,7 @@ erDiagram
 | date (application) | `fake.date_between(start_date='-2y', end_date='-30d')` | Last 2 years, not recent |
 | hire_date | `fake.date_between(start_date='-5y', end_date='-6m')` | Established employees |
 | amounts | `random.randint(50, 500) * 1000` | Round thousands |
-| credit_score | `random.randint(550, 820)` + adjustments | Business credit score range |
+| credit_score | weighted grade pick + uniform within band | FICO-style range; weights chosen so post-approval grade mix lands near target |
 
 ---
 
@@ -498,12 +510,14 @@ erDiagram
 | 04 | 04_loan_officer.tsv | loan_officer | 20 | None |
 | 05 | 05_customer.tsv | customer | 800 | industry |
 | 06 | 06_application.tsv | application | 3000 | customer, loan_officer, loan_status |
-| 07 | 07_loan.tsv | loan | ~2190 | application, customer, risk_grade, loan_status |
-| 08 | 08_repayment_schedule.tsv | repayment_schedule | ~26280 | loan |
-| 09 | 09_payment.tsv | payment | ~18000 | loan, repayment_schedule |
-| 10 | 10_default_event.tsv | default_event | ~220 | loan |
+| 07 | 07_loan.tsv | loan | ~2230 | application, customer, risk_grade, loan_status |
+| 08 | 08_repayment_schedule.tsv | repayment_schedule | ~81000 | loan |
+| 09 | 09_payment.tsv | payment | ~24000 | loan, repayment_schedule |
+| 10 | 10_default_event.tsv | default_event | ~190 | loan |
 
-**Total Estimated Rows:** ~52,538
+**Total Estimated Rows:** ~111,000
+
+> The schedule and payment tables dominate the row count: every loan emits one schedule row per installment over its full term (average ~36 months) and one payment row per installment paid as of REFERENCE_DATE.
 
 ---
 
@@ -609,7 +623,8 @@ CREATE TABLE repayment_schedule (
     principal_portion NUMERIC(10,2) NOT NULL,
     interest_portion NUMERIC(10,2) NOT NULL,
     remaining_balance NUMERIC(12,2) NOT NULL,
-    FOREIGN KEY (loan_id) REFERENCES loan(id) ON DELETE CASCADE
+    FOREIGN KEY (loan_id) REFERENCES loan(id) ON DELETE CASCADE,
+    UNIQUE (loan_id, installment_number)
 );
 
 CREATE TABLE payment (
