@@ -34,9 +34,9 @@ Repeat Exercise 1 with a completely different dataset. The point isn't volume—
 
 ## Checklist
 
-- [ ] Picked a dataset and got it loaded in `lab/`
-- [ ] 5 self-authored business questions written down (plain English, no SQL)
-- [ ] 3 of those questions answered with working SQL via `run_sql.py`
+- [X] Picked a dataset and got it loaded in `lab/`
+- [X] 5 self-authored business questions written down (plain English, no SQL)
+- [X] 3 of those questions answered with working SQL via `run_sql.py`
 - [ ] 3 one-sentence business findings written
 - [ ] At least one query was wrong on the first try and got fixed (the lesson is in the fix)
 
