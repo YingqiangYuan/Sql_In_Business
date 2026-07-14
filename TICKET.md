@@ -42,13 +42,13 @@ Practice without AI guidance:
 
 ## Checklist
 
-- [ ] **Environment ready** — Data generated, test query runs successfully
-- [ ] **Industry notes created** — `lab/business-context.md` exists after `/sql-learn-industry`
-- [ ] **Schema notes created** — `lab/schema-notes.md` exists after `/sql-explore-schema`
-- [ ] **Business problem notes** — `lab/business-problems.md` exists with at least 2 problems
-- [ ] **Hands-on SQL practice** — `lab/query.sql` contains at least 3 queries you wrote/modified
-- [ ] **Reflection completed** — Asked AI at least one "what technique did this use?" question
-- [ ] **Independent exploration** — Attempted one problem without AI guidance first
+- [X] **Environment ready** — Data generated, test query runs successfully
+- [X] **Industry notes created** — `lab/business-context.md` exists after `/sql-learn-industry`
+- [X] **Schema notes created** — `lab/schema-notes.md` exists after `/sql-explore-schema`
+- [X] **Business problem notes** — `lab/business-problems.md` exists with at least 2 problems
+- [-] **Hands-on SQL practice** — `lab/query.sql` contains at least 3 queries you wrote/modified
+- [-] **Reflection completed** — Asked AI at least one "what technique did this use?" question
+- [-] **Independent exploration** — Attempted one problem without AI guidance first
 
 ## Grading Rubric
 
